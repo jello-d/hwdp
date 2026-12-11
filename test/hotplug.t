@@ -212,6 +212,27 @@ grep -q 'setsid[^|]*>/dev/null' "$HERE/libexec/cmd/watch" \
 grep -q 'setsid.*watch_log\|>>"\$watch_log"' "$HERE/libexec/cmd/watch" \
   || fail "the daemonize does not redirect into the log"
 
+# --- the log's milliseconds keep their leading zeros -------------------------
+# uutils date (Ubuntu's coreutils) drops them from %3N: 52ms printed as .520,
+# so a line could read as later than the next (measured 2026-12-11). This
+# stub date answers as uutils does; wlog itself is evaluated from the file.
+mkdir -p "$T/uu"
+cat > "$T/uu/date" <<'STUB'
+#!/bin/sh
+case $1 in
+  *%3N*) echo '2026-12-11 16:31:48.520' ;;
+  *%N*) echo '2026-12-11 16:31:48.052000000' ;;
+  *) exec /bin/date "$@" ;;
+esac
+STUB
+chmod +x "$T/uu/date"
+_wl=$(sed -n '/^wlog() {/,/^}$/p' "$HERE/libexec/cmd/watch")
+[ -n "$_wl" ] || fail "cannot find wlog in the supervisor"
+_got=$(PATH="$T/uu:$PATH" sh -c "$_wl"'
+wlog probe' 2>&1)
+[ "$_got" = "2026-12-11 16:31:48.052 hwdp watch: probe" ] \
+  || fail "a 52ms stamp did not log as .052: '$_got'"
+
 # --- with NO config file to watch: no restart per event ---------------------
 # The real inotifywait exits at once on a path that does not exist. The
 # poller kept running past that (a dead child stays a zombie, and kill -0

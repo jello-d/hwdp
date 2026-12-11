@@ -138,7 +138,15 @@ HWDP_HOOK_TAG='hwdp watch'
 # wlog: one timestamped line on stderr, which is the supervisor's log when it
 # runs as the daemon. Timestamped because the log interleaves our lines with
 # kanshi's, and ordering the two is the whole question when a change is lost.
-wlog() { printf '%s hwdp watch: %s\n' "$(date '+%F %T.%3N')" "$*" >&2; }
+# Milliseconds CUT from %N, never %3N: uutils date (Ubuntu's coreutils now)
+# drops the leading zeros there, so .052 was logged as .520, and a line
+# could read as later than the one after it (measured 2026-12-11).
+wlog() {
+  _wt=$(date '+%F %T.%N')
+  case $_wt in *.[0-9][0-9][0-9][0-9][0-9][0-9][0-9][0-9][0-9])
+    _wt=${_wt%??????} ;; esac
+  printf '%s hwdp watch: %s\n' "$_wt" "$*" >&2
+}
 # exit_of <pid>: how a child of ours ended, in _xo: `status N`, `running` or
 # `off`. Sets a variable rather than printing, because a `wait` inside $( )
 # runs in a subshell, where the pid is no child of its, and answers 127.
