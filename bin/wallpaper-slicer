@@ -374,14 +374,20 @@ map_mode() {
   [ -n "$_geom" ] || { log "no outputs to cut for"; return 1; }
   mkdir -p "$outdir" || return 1
   _tab=$(printf '\t')
+  # A cut's cache dir is keyed by the image AND the layout. It was the
+  # image alone, holding one fingerprint, so an image two desks share (the
+  # laptop's and the docked desk's maps share four, measured on dragonfly
+  # 2026-12-11) was re-cut at every dock and every undock, each cut
+  # throwing the other desk's away: the slices landed 12-15s after a dock.
+  _gk=$(printf '%s' "$_geom" | cksum | cut -d' ' -f1)
   # One line per cell: X, Y, FILE and the cut's cache dir, TAB-separated.
   _res=$(awk -v d="$outdir" '/^[ \t]*(#|$)/ { next }
     NF >= 3 && $1 ~ /^[0-9]+$/ && $2 ~ /^[0-9]+$/ {
       f = $0; sub(/^[ \t]*[0-9]+[ \t]+[0-9]+[ \t]+/, "", f)
       sub(/[ \t]+$/, "", f); print $1 "\t" $2 "\t" f }' "$map" \
     | while IFS="$_tab" read -r _x _y _f; do
-        printf '%s\t%s\t%s\t%s/img-%s\n' "$_x" "$_y" "$_f" "$outdir" \
-          "$(printf '%s' "$_f" | cksum | cut -d' ' -f1)"
+        printf '%s\t%s\t%s\t%s/img-%s-%s\n' "$_x" "$_y" "$_f" "$outdir" \
+          "$(printf '%s' "$_f" | cksum | cut -d' ' -f1)" "$_gk"
       done)
   [ -n "$_res" ] || { log "no cells in '$map'"; return 1; }
   # The cuts, several at once. Each writes its NAME<TAB>PATH lines to a
@@ -432,6 +438,11 @@ map_mode() {
       rm -f "$_old"
     fi
   done
+  # Cuts per image per layout accumulate as desks come and go: one not
+  # used for 30 days goes (each use touches its dir). The pattern is this
+  # script's own names only, under its own cache dir.
+  find "$outdir" -mindepth 1 -maxdepth 1 -type d -name 'img-*' -mtime +30 \
+    -exec rm -rf {} + 2>/dev/null || :
   touch "$outdir" 2>/dev/null || :
   printf '%s\n' "$outdir/$_name"
 }

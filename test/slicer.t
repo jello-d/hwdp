@@ -443,6 +443,23 @@ EOF
   _m2=$(mapcut) || fail "map mode failed on the moved layout"
   [ "$_m2" != "$_m" ] && [ ! -e "$_m" ] && [ -s "$_m2" ] \
     || fail "new slices must be a new manifest, the old gone: $_m -> $_m2"
+  # And BACK: the first layout's cut is still there. A desk change and its
+  # reverse (dock, undock) must each find their own cut, not re-cut the
+  # images the two maps share (they did, every time: dragonfly 2026-12-11).
+  printf '%s\n' "DP-1 1000 1000 normal 1 0 0 1000 1000 landscape" \
+    "DP-2 1000 1000 normal 1 1000 0 1000 1000 landscape" > "$T/layout"
+  : > "$T/crops"
+  _rc=0; _mb=$(mapcut -c) || _rc=$?
+  [ "$_rc" = 0 ] && [ "$_mb" = "$_m" ] && [ "$(_crops)" -eq 0 ] \
+    || fail "back on the first layout, -c must find its cut: rc $_rc," \
+      "$(_crops) crops, '$_mb' (want '$_m')"
+  # A cut unused for 30 days goes; a used one and anything not ours stay.
+  mkdir -p "$T/mout/img-1-2" "$T/mout/keep-me"
+  touch -d '40 days ago' "$T/mout/img-1-2" "$T/mout/keep-me"
+  mapcut >/dev/null || fail "map mode failed with a stale cut beside it"
+  [ -e "$T/mout/img-1-2" ] && fail "a cut unused for 40 days was kept"
+  [ -d "$T/mout/keep-me" ] || fail "the prune took a dir that is not a cut"
+  [ "$(mapcut -c)" = "$_m" ] || fail "the prune took a cut in use"
   # One output: map mode cuts it; the single-image mode still refuses (the
   # lock falls back to a whole image on that).
   echo "eDP-1 1000 1000 normal 1 0 0 1000 1000 landscape" > "$T/layout"
