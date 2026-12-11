@@ -674,9 +674,12 @@ what an integrator needs to keep a person on the same surface across a dock
 or an undock.
 .PP
 It reacts to the DISPLAY SET changing as well as to the compositor config: the
-connected panels are polled every
+connected panels are checked on every DRM uevent the kernel sends (through
+.BR "udevadm monitor" ;
+.B HWDP_UDEVADM
+names it, empty turns it off) and every
 .B HWDP_HOTPLUG_POLL
-seconds (default 4, 0 disables), and on a change the kanshi config is
+seconds (default 4, 0 disables both), and on a change the kanshi config is
 REGENERATED, kanshi reloads, and the
 .B changed
 hooks run only once kanshi has said it applied (bounded at 5 seconds), so

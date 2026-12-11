@@ -45,6 +45,11 @@ harness_init() {   # <name>
   HWDP_MACHINE_PROVIDERS=$T/no-machine-providers
   HWDP_MACHINE_HOOKS=$T/no-machine-hooks
   export HWDP_MACHINE_PROVIDERS HWDP_MACHINE_HOOKS
+  # The supervisor listens to the REAL kernel's uevents through udevadm. A
+  # sandboxed supervisor has no business hearing the box's own docks, and a
+  # test needing the wake (uevent.t) names its own stub.
+  HWDP_UDEVADM=
+  export HWDP_UDEVADM
 }
 # Arm the EXIT trap that removes $T, optionally running <cmd> first (to stop a
 # process the test started). THE TARGET IS BAKED IN AS A LITERAL when armed:

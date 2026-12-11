@@ -106,12 +106,13 @@ integrator happens to call it. Needs one of `magick`, `convert` or `vips`.
 
 hwdp ships mechanisms, not policy. An integrator wires the specifics:
 
-- **Display-change hooks.** `hwdp watch` polls the connected panel set (the
-  same probe `hwdp id` hashes, so anything that changes the id counts) and, on
-  a change, regenerates the kanshi config, fires the hooks and reloads kanshi.
-  It also watches the compositor config file. Interval is
-  `HWDP_HOTPLUG_POLL` seconds, default 4; `0` disables the poll. The same
-  poll restarts a kanshi that dies, and the supervisor only ever adopts,
+- **Display-change hooks.** `hwdp watch` checks the connected panel set (the
+  same probe `hwdp id` hashes, so anything that changes the id counts) on
+  every kernel DRM uevent (`udevadm monitor`; `HWDP_UDEVADM` names it, empty
+  turns it off) and every `HWDP_HOTPLUG_POLL` seconds (default 4; `0`
+  disables both), and on a change regenerates the kanshi config, fires the
+  hooks and reloads kanshi. It also watches the compositor config file. The
+  same poll restarts a kanshi that dies, and the supervisor only ever adopts,
   reloads or stops a kanshi in its OWN session (same `XDG_RUNTIME_DIR` and
   `WAYLAND_DISPLAY`), never another compositor's. It runs every
   executable in

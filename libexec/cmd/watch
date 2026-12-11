@@ -97,6 +97,13 @@ kanshi_pidf="$_rt/watch.$$.kanshi"
 # while a dock is still enumerating, which is exactly when panels arrive.
 panels_f="$_rt/watch.$$.panels"
 
+# What the poller WAITS ON between checks: the kernel's DRM uevents and a
+# tick every HWDP_HOTPLUG_POLL seconds, both written into this FIFO, so a
+# plug is checked the moment the kernel announces a connector instead of up
+# to a whole poll interval later. MEASURED 2026-12-11 on dragonfly: the
+# poll alone saw an undock 2.7s after the kernel did, a dock 1.2s after.
+wake_fifo="$_rt/watch.$$.wake"
+
 # The DESK the last `changed` pass was for, so the next can tell its hooks
 # where they came from (HWDP_PREVIOUS_DESK): an integrator following the
 # workspace a person was on across a dock or an undock needs both ends.
@@ -287,7 +294,7 @@ cleanup() {
   # Dropping the token stands down any settle still sleeping; it is detached,
   # so there is nothing of ours left to kill.
   rm -f "$fifo" "$settle_token" "$kanshi_pidf" "$unmapped_token" \
-    "$panels_f" "$relayout_due" "$desk_f"
+    "$panels_f" "$relayout_due" "$desk_f" "$wake_fifo"
   exit 0
 }
 trap '' HUP
@@ -596,7 +603,17 @@ cancel_settle() {
 # kanshi that died in a quiet hour stayed dead for that hour (measured, with
 # the supervisor up throughout). The poller announces each death ONCE per pid,
 # so a kanshi that cannot be restarted is not retried every few seconds.
+#
+# AND IT WAKES ON THE KERNEL'S WORD, not only on its clock: `udevadm monitor`
+# for the drm subsystem writes a line per connector event into the wake FIFO
+# beside the tick, and every line is one check. A dock is ~25 lines in 0.3s;
+# each check is one probe_panels, and the settle already coalesces the
+# reports. The tick stays, as the watchdog's heartbeat and as the fallback
+# where there is no udevadm (HWDP_UDEVADM names it; empty turns it off).
+# The poller owns both writers and kills them on TERM, since a subshell
+# does not inherit the supervisor's cleanup trap.
 : "${HWDP_HOTPLUG_POLL:=4}"     # seconds; 0 disables the poll entirely
+: "${HWDP_UDEVADM=udevadm}"
 HOTPLUG_MARK=__hwdp_hotplug__
 KANSHI_MARK=__hwdp_kanshi_gone__
 
@@ -605,8 +622,9 @@ hotplug_poll() {   # <inotify pid>: mark a SET change, or a kanshi death
   _prev=$(cat "$panels_f" 2>/dev/null) || _prev=$(panel_fingerprint)
   _prevd=$(panel_desc)
   _kdead=""
-  while kill -0 "$_watch_pid" 2>/dev/null; do
-    sleep "$HWDP_HOTPLUG_POLL"
+  _wait=wake_read
+  wake_start || _wait=wake_sleep    # no FIFO: the plain poll, as before
+  while kill -0 "$_watch_pid" 2>/dev/null && "$_wait"; do
     _k=$(cat "$kanshi_pidf" 2>/dev/null) || _k=""
     if [ -n "$_k" ] && [ "$_k" != "$_kdead" ] && ! pid_alive "$_k"; then
       _kdead=$_k
@@ -620,6 +638,37 @@ hotplug_poll() {   # <inotify pid>: mark a SET change, or a kanshi death
     printf '%s %s -> %s\n' "$HOTPLUG_MARK" "${_prevd:-none}" "${_nowd:-none}"
     _prevd=$_nowd
   done
+  wake_stop
+}
+
+# wake_start / wake_stop: the poller's two writers into the wake FIFO, on
+# fd 6. Both are started BEFORE fd 6 is opened, so neither holds the read
+# end; the tick's own sleep is the only child that can outlive a kill, for
+# at most one interval, holding nothing but the unlinked FIFO.
+wake_start() {
+  _upid="" _tpid=""
+  trap 'wake_stop; exit 0' TERM INT
+  rm -f "$wake_fifo"
+  mkfifo "$wake_fifo" 2>/dev/null || return 1
+  if [ -n "$HWDP_UDEVADM" ] && command -v "$HWDP_UDEVADM" >/dev/null 2>&1
+  then
+    "$HWDP_UDEVADM" monitor --kernel --subsystem-match=drm \
+      >"$wake_fifo" 2>/dev/null 9>&- &
+    _upid=$!
+  fi
+  while sleep "$HWDP_HOTPLUG_POLL" 9>&-; do echo tick || exit 0; done \
+    >"$wake_fifo" 2>/dev/null 9>&- &
+  _tpid=$!
+  exec 6<"$wake_fifo"
+}
+wake_read() { IFS= read -r _w <&6; }
+wake_sleep() { sleep "$HWDP_HOTPLUG_POLL"; }
+wake_stop() {
+  [ -n "${_upid:-}" ] && kill "$_upid" 2>/dev/null
+  [ -n "${_tpid:-}" ] && kill "$_tpid" 2>/dev/null
+  _upid="" _tpid=""
+  exec 6<&-
+  rm -f "$wake_fifo"
 }
 
 cfgdir=$(dirname "$cfg")
