@@ -587,6 +587,23 @@ schedule_settle() {   # [relayout]
       changed_pass ) 7<&- 9>&- & )
 }
 
+# extend_settle: the kernel is still announcing; push back a settle that is
+# pending AND owes a re-generation (one already running has taken it, and a
+# config-only one has no desk to wait for), within HWDP_SETTLE_MAX_MS of the
+# burst's first report.
+burst_ms=0
+extend_settle() {
+  [ -e "$relayout_due" ] || return 0
+  [ $(( $(now_ms) - burst_ms )) -lt "$HWDP_SETTLE_MAX_MS" ] || return 0
+  wlog "the kernel is still announcing panels; waiting on"
+  schedule_settle relayout
+}
+now_ms() {
+  _nt=$(date +%s%N)
+  case $_nt in *[!0-9]*) echo $(( $(date +%s) * 1000 )) ;;
+    *) echo "${_nt%??????}" ;; esac
+}
+
 # settle_current <gen>: 0 while <gen> is still the newest settle; otherwise
 # say why it stands down and answer 1.
 settle_current() {
@@ -646,6 +663,15 @@ cancel_settle() {
 : "${HWDP_UDEVADM=udevadm}"
 HOTPLUG_MARK=__hwdp_hotplug__
 KANSHI_MARK=__hwdp_kanshi_gone__
+# A kernel DRM event that changed no panel: the kernel is still announcing.
+# A dock's second screen read as connected 0.3s after the first one, on a
+# `change` event of its own, by which time the first one's settle had run
+# for the half-arrived desk (dragonfly, 2026-12-11 18:03). So each such
+# event pushes a pending re-generating settle back, from when the burst
+# began up to HWDP_SETTLE_MAX_MS, so a link that keeps flapping cannot
+# hold the layout off for ever.
+ACTIVITY_MARK=__hwdp_kernel_busy__
+: "${HWDP_SETTLE_MAX_MS:=3000}"
 
 hotplug_poll() {   # <inotify pid>: mark a SET change, or a kanshi death
   _watch_pid=$1
@@ -661,7 +687,10 @@ hotplug_poll() {   # <inotify pid>: mark a SET change, or a kanshi death
       printf '%s\n' "$KANSHI_MARK"
     fi
     _now=$(panel_fingerprint)
-    [ "$_now" = "$_prev" ] && continue
+    if [ "$_now" = "$_prev" ]; then
+      case ${_w:-} in "KERNEL["*) printf '%s\n' "$ACTIVITY_MARK" ;; esac
+      continue
+    fi
     _prev=$_now
     printf '%s\n' "$_now" >"$panels_f"
     _nowd=$(panel_desc)
@@ -692,7 +721,7 @@ wake_start() {
   exec 6<"$wake_fifo"
 }
 wake_read() { IFS= read -r _w <&6; }
-wake_sleep() { sleep "$HWDP_HOTPLUG_POLL"; }
+wake_sleep() { _w=; sleep "$HWDP_HOTPLUG_POLL"; }
 wake_stop() {
   [ -n "${_upid:-}" ] && kill "$_upid" 2>/dev/null
   [ -n "${_tpid:-}" ] && kill "$_tpid" 2>/dev/null
@@ -760,9 +789,11 @@ while true; do
     # config change needs no regeneration and does not pay for one.
     case $_ev in
       "$KANSHI_MARK") ;;   # restarted just above; not a display change
+      "$ACTIVITY_MARK") extend_settle ;;
       "$HOTPLUG_MARK"*)
         wlog "display set changed (${_ev#"$HOTPLUG_MARK" }), re-generating" \
           "the layout"
+        [ -e "$relayout_due" ] || burst_ms=$(now_ms)
         schedule_settle relayout
         schedule_unmapped ;;
       *) schedule_settle ;;

@@ -95,7 +95,7 @@ start() {   # <udevadm>: a supervisor whose poll is a minute
     HWDP_MACHINE_PROVIDERS="$T/no-providers" \
     HWDP_HOOK_ROOT="$T/hooks" HWDP_MACHINE_HOOKS="$T/no-machine-hooks" \
     WAYFIRE_CONFIG_FILE="$T/wayfire.ini" HWDP_WATCH_DAEMONIZED=1 \
-    HWDP_HOTPLUG_POLL=60 HWDP_UDEVADM="$1" \
+    HWDP_HOTPLUG_POLL=60 HWDP_UDEVADM="$1" HWDP_SETTLE_MAX_MS=1000 \
     PATH="$T/bin:$PATH" exec "$MGR" watch >>"$T/mgr.log" 2>&1
 }
 ( start udevadm ) &
@@ -157,6 +157,38 @@ _wait_runs $((_before + 1)) 5 || fail "an unplug's burst fired no pass"
 sleep 2
 [ "$(_runs)" -eq $((_before + 1)) ] \
   || fail "one unplug burst fired $(( $(_runs) - _before )) passes, not 1"
+
+# --- the kernel still announcing holds a pending settle back -----------------
+# A dock's second screen read as connected 0.3s after the first, on a `change`
+# event of its own, and the first one's settle had already run for the half
+# desk (dragonfly 2026-12-11). Here the second screen lands 0.8s after the
+# first, the kernel chattering every 0.2s in between: ONE pass, for both.
+uev() { echo "KERNEL[$1] $2 /devices/x/drm/card0${3:+/card0-$3} (drm)" \
+  >> "$T/uevents"; }
+sleep 1
+_before=$(_runs)
+panel DP-2 edid-two 3840x2160; uev 4.0 add DP-2
+for _n in 1 2 3; do sleep 0.2; uev "4.$_n" change; done
+sleep 0.2
+panel DP-3 edid-three 2560x1440; uev 4.8 change
+_wait_runs $((_before + 1)) 5 || fail "a desk arriving over 0.8s fired no pass"
+sleep 2
+[ "$(_runs)" -eq $((_before + 1)) ] \
+  || fail "a desk arriving over 0.8s, the kernel busy throughout, fired" \
+    "$(( $(_runs) - _before )) passes, not 1: $(tail -20 "$T/mgr.log")"
+grep -q 2560 "$T/kanshi.conf" && grep -q 3840 "$T/kanshi.conf" \
+  || fail "the one pass was not for the whole desk: $(cat "$T/kanshi.conf")"
+
+# --- and only within HWDP_SETTLE_MAX_MS (1s here) ----------------------------
+# A link that never stops chattering must not hold the layout off for ever.
+_before=$(_runs)
+rm -rf "$T/drm/card0-DP-3"; uev 5.0 remove DP-3
+_n=0
+while [ "$_n" -lt 12 ]; do sleep 0.2; uev "5.$_n" change; _n=$((_n + 1)); done
+[ "$(_runs)" -ge $((_before + 1)) ] \
+  || fail "2.4s of kernel chatter held the settle past its 1s bound"
+rm -rf "$T/drm/card0-DP-2"; uev 6.0 remove DP-2
+sleep 1.5
 
 # --- the supervisor's end is udevadm's end ----------------------------------
 # The poller is a subshell, which does not inherit the supervisor's cleanup
