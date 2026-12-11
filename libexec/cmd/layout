@@ -258,6 +258,26 @@ emit_others() {
   done
 }
 
+# THE BUILT-IN ALONE, LAST, whenever it is attached beside other panels. One
+# panel never gets a recorded profile (HWDP_MAP_MIN), so on an undock kanshi
+# had nothing to match and waited for the supervisor to regenerate this file
+# (measured 2026-12-11: "no profile matched", then the settle's `autoscale`
+# 0.5s later, the whole thing gated on the poll). With it kanshi switches by
+# itself on an undock, as it already does on a dock. LAST, so a recorded
+# profile for that one panel still wins; the values are those the fallback
+# writes for the panel alone: its mode, its sticky scale, at 0,0, and the
+# transform always (an omitted one leaves kanshi's live rotation in place).
+emit_builtin_alone() {
+  [ "$(wc -l <"$_map")" -gt 1 ] || return 0
+  awk -F"$TAB" -v re="$HWDP_BUILTIN_RE" '$3 ~ re { print; exit }' "$_map" \
+    | while IFS="$TAB" read -r edid scale name rw rh rate tr; do
+      printf '\nprofile hwdp-builtin-alone {\n'
+      printf '    output "%s" mode %sx%s@%.3fHz transform %s position 0,0' \
+        "$edid" "$rw" "$rh" "$rate" "$tr"
+      printf ' scale %s\n}\n' "$scale"
+    done
+}
+
 # No authored profile: lay the outputs out side by side, left to right, each
 # starting exactly where the previous one ENDS in the compositor's own logical
 # arithmetic (lsize: rotated, then truncated by scale). It used to advance by
@@ -320,6 +340,7 @@ fi
 # AFTER the gap check, which judges the CURRENT layout: run over every profile
 # it would read three desks' panels as one overlapping heap.
 emit_others >>"$_otmp"
+emit_builtin_alone >>"$_otmp"
 # 0644: kanshi reads it as the session user, and mktemp makes it 0600.
 chmod 644 "$_otmp"
 mv "$_otmp" "$OUT"
