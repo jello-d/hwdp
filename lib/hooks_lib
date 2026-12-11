@@ -60,6 +60,9 @@ HWDP_MACHINE_HOOKS=${HWDP_MACHINE_HOOKS:-/etc/hwdp/hooks}
 # Seen exactly that way: a box with no supervisor, no kanshi, and `fuser` on the
 # lockfile naming two waybar processes. The bug was always latent, it needed a
 # hook that outlives its own invocation, and the bars hook is the first.
+# fd 8 likewise: the supervisor's settle holds its one-at-a-time lock there
+# while it fires the hooks, and a process a hook leaves behind would stall
+# every later settle on it.
 #
 # Closing an fd that was never opened is a no-op (verified under dash and sh),
 # so this is correct for `hwdp apply` too, which holds no lock.
@@ -106,7 +109,7 @@ run_hooks() {   # <edge>; sets HWDP_HOOK_FAILURES
         continue
       fi
       HWDP_HOOK=$_edge.d/$(basename "$_h"); export HWDP_HOOK
-      "$_h" 9>&- || {
+      "$_h" 8>&- 9>&- || {
         HWDP_HOOK_FAILURES=$((HWDP_HOOK_FAILURES + 1))
         echo "${HWDP_HOOK_TAG:-hwdp}: hook $_edge.d/$(basename "$_h")" \
              "failed" >&2

@@ -82,6 +82,13 @@ settle_token="$_rt/watch.$$.settle"
 # (a newer settle, no re-generation) stood the hotplug's settle down: kanshi
 # reloaded a config without the new panel (settle.t, 2026-11-15).
 relayout_due="$_rt/watch.$$.relayout"
+# ONE SETTLE RUNS AT A TIME, under this lock (fd 8). Settles are detached,
+# and once the kernel's events woke the poller a dock reported the desk in
+# two steps 0.4s apart: settle 1 (the partial set) was still in its reload
+# when settle 2 ran, so both reloaded kanshi 11ms apart (kanshi then printed
+# a freed profile name, the use-after-free met on 2026-11-19) and every hook
+# ran twice, at once (dragonfly, 2026-12-11 18:03).
+settle_run="$_rt/watch.$$.settling"
 settle_gen=0
 
 # The kanshi this supervisor runs (or adopted), for the poller below, which is
@@ -302,7 +309,7 @@ cleanup() {
   # Dropping the token stands down any settle still sleeping; it is detached,
   # so there is nothing of ours left to kill.
   rm -f "$fifo" "$settle_token" "$kanshi_pidf" "$unmapped_token" \
-    "$panels_f" "$relayout_due" "$desk_f" "$wake_fifo"
+    "$panels_f" "$relayout_due" "$desk_f" "$wake_fifo" "$settle_run"
   exit 0
 }
 trap '' HUP
@@ -556,23 +563,38 @@ schedule_settle() {   # [relayout]
   # supervisor exits held the lock through its hooks, and a supervisor
   # started then only nudged (settle.t, 2026-11-15).
   ( ( sleep "${HWDP_SETTLE_S:-0.3}"   # a test widens the window
-      _now=$(cat "$settle_token" 2>/dev/null) || _now=
-      if [ "$_now" != "$_g" ]; then
-        if [ -n "$_now" ]; then wlog "settle $_g superseded by $_now"
-        else wlog "settle $_g dropped (cancelled)"; fi
-        exit 0
-      fi
-      # Taken as it runs: a newer settle may have owed one since.
+      settle_current "$_g" || exit 0
+      # Wait for any settle still running, then ask again: a newer one may
+      # have been scheduled meanwhile, and it will do everything this would.
+      exec 8>"$settle_run"
+      flock 8
+      settle_current "$_g" || exit 0
+      # Taken as it runs, AFTER the lock: a settle that stood down above
+      # leaves a re-generation it owed for the newer one.
       _re=; rm "$relayout_due" 2>/dev/null && _re=1
       wlog "settle $_g runs (${_re:+re-generate, }reload, hooks)"
       # Regenerate BEFORE the hooks and the HUP: a hook asking `hwdp geometry`
       # or reading the runtime config must see the new layout, and kanshi must
       # reload a file that already describes the new set.
       [ -n "$_re" ] && "$HWDP_LIBEXEC/cmd/layout" >/dev/null 2>&1
+      # The file is current now whoever stands down: a newer settle reloads
+      # it, and the hooks are its to fire, for the set it was scheduled for.
+      settle_current "$_g" || exit 0
       _m=$(log_mark)
       hup_kanshi
       await_kanshi "$_m"
+      settle_current "$_g" || exit 0
       changed_pass ) 7<&- 9>&- & )
+}
+
+# settle_current <gen>: 0 while <gen> is still the newest settle; otherwise
+# say why it stands down and answer 1.
+settle_current() {
+  _now=$(cat "$settle_token" 2>/dev/null) || _now=
+  [ "$_now" = "$1" ] && return 0
+  if [ -n "$_now" ]; then wlog "settle $1 superseded by $_now"
+  else wlog "settle $1 dropped (cancelled)"; fi
+  return 1
 }
 
 # cancel_settle: stand down whatever is pending, owning no process to kill.

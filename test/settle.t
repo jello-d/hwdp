@@ -155,6 +155,58 @@ writers: $(grep 'writers ended' "$LOG")"
 stop
 pass "five bursts of 300 config events do not kill the writers"
 
+# --- one settle at a time; one superseded while it waits stands down -------
+# A dock reported in two steps 0.4s apart once the kernel's events woke the
+# poller, and the two settles ran at once: two kanshi reloads 11ms apart,
+# every hook twice, concurrently (dragonfly, 2026-12-11). Here a hook takes
+# 1.5s and three plugs land while the first settle is in it: the second
+# settle must wait, then stand down for the third, which runs after the
+# first. With overlap, the hook sees itself running twice.
+cat > "$T/hooks/changed.d/20-slow" <<STUB
+#!/bin/sh
+[ -e "$T/slow" ] || exit 0
+mkdir "$T/inhook" 2>/dev/null || echo overlap >> "$T/overlap.log"
+echo start >> "$T/slow.log"
+# Left behind, as a hook's background job is: if it inherited the settle's
+# lock, every later settle would wait the 20s out.
+sleep 20 >/dev/null 2>&1 &
+sleep 1.5
+rmdir "$T/inhook" 2>/dev/null
+exit 0
+STUB
+chmod +x "$T/hooks/changed.d/20-slow"
+: > "$T/changed.log"
+sup 0.2 0.1
+await 'watching .*watcher [0-9]+' 10 || fail "never armed: $(cat "$LOG")"
+_i=0
+while [ ! -s "$T/changed.log" ] && [ "$_i" -lt 100 ]; do
+  sleep 0.05; _i=$((_i + 1))
+done
+: > "$T/slow"
+panel DP-4 edid-four 1920x1200
+_i=0
+while [ ! -s "$T/slow.log" ] && [ "$_i" -lt 100 ]; do
+  sleep 0.05; _i=$((_i + 1))
+done
+[ -s "$T/slow.log" ] || fail "the first plug's hook never ran: $(cat "$LOG")"
+panel DP-5 edid-five 1920x1200
+# 1s: the second settle, unlocked, would be into its hooks by then, so only
+# the lock (not a later stand-down check) keeps the two apart.
+sleep 1
+panel DP-6 edid-six 1920x1200
+sleep 4
+[ -e "$T/overlap.log" ] && fail "two settles ran their hooks at once; log:
+$(cat "$LOG")"
+_starts=$(wc -l < "$T/slow.log")
+[ "$_starts" -eq 2 ] || fail "want 2 hook passes (first plug, then the \
+newest), got $_starts; log: $(cat "$LOG")"
+grep -q 'settle [0-9]* superseded' "$LOG" \
+  || fail "no settle stood down for a newer one: $(cat "$LOG")"
+rm -f "$T/slow" "$T/hooks/changed.d/20-slow"
+for _c in DP-4 DP-5 DP-6; do rm -rf "$T/drm/card0-$_c"; done
+stop
+pass "settles run one at a time, and one superseded while waiting stands down"
+
 # --- the lock: nothing outlives the supervisor holding it -------------------
 # Stopped just after it arms, the poller is at the start of a 5s sleep: a
 # `sleep` that inherited fd 9 is orphaned holding the lock for ~5s, which
