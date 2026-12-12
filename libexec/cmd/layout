@@ -58,29 +58,6 @@ esac
 . "$HWDP_LIB/displayset_lib"
 panels_remember   # one probe for the whole run, not one per id asked
 
-# scale_for <res_w> <res_h> <mm_w> <mm_h>: the computed scale for one output.
-#
-# Physical density comes from the EDID's millimetre size, which is the only
-# thing that distinguishes a 27" 4K panel from a 13" one at the same
-# resolution, because resolution alone cannot answer this.
-#
-# Snapped to quarter steps because a compositor renders 1.25/1.5/1.75/2 well
-# and an arbitrary 1.7213 buys nothing; capped at 3 so a bogus EDID (some
-# panels report 0mm, some lie) cannot produce an absurd logical size. A
-# missing or zero size falls back to 1.00 rather than guessing.
-scale_for() {   # -> a scale >= 1.00, two decimals
-  [ -n "${HWDP_TARGET_PPI:-}" ] || { printf '1.00'; return 0; }
-  awk -v rw="${1:-0}" -v mmw="${3:-0}" -v target="$HWDP_TARGET_PPI" 'BEGIN {
-    if (rw <= 0 || mmw <= 0 || target <= 0) { printf "1.00"; exit }
-    ppi = rw / (mmw / 25.4)
-    s   = ppi / target
-    s   = int(s * 4 + 0.5) / 4          # quarter steps
-    if (s < 1) s = 1                    # never downscale
-    if (s > 3) s = 3                    # a lying EDID cannot run away with it
-    printf "%.2f", s
-  }'
-}
-
 # resolve <edid> <signature> <computed>: the sticky scale for this output. Keep
 # the stored value when the signature matches (honouring a hand edit), else
 # adopt <computed>. Rewrites the output's line in $STICKY, prints the scale.
