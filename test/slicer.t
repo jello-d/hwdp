@@ -404,7 +404,7 @@ if [ "$_img" != vips ]; then
   cat > "$T/bin/hwdp" <<EOF
 #!/bin/sh
 [ "\$1" = geometry ] || exit 1
-echo geometry >> "$T/geoms"
+echo "\$*" >> "$T/geoms"
 cat "$T/layout"
 EOF
   chmod +x "$T/bin/hwdp"
@@ -431,7 +431,25 @@ EOF
   mapcut -c >/dev/null && fail "-c passed a map with a missing image"
   printf '%s\n' '0 0  split.png' '1 0  gray.png' > "$T/walls.map"
   _m=$(mapcut) || fail "map mode failed on a complete map"
+  : > "$T/geoms"
   [ "$(mapcut -c)" = "$_m" ] || fail "-c on a warm cache must give the path"
+  # -c reads ONE sample (its caller asks after the layout is applied; a
+  # mid-change reading can only miss), a cut waits for a settled one.
+  [ "$(cat "$T/geoms")" = "geometry --now" ] \
+    || fail "-c must read the layout once, with --now: $(cat "$T/geoms")"
+  : > "$T/geoms"; mapcut >/dev/null
+  [ "$(cat "$T/geoms")" = geometry ] \
+    || fail "a cut must read the settled layout: $(cat "$T/geoms")"
+  # The memo is per MAP: the same images in other cells is another answer,
+  # or each workspace would show another's wallpaper.
+  cp "$T/walls.map" "$T/walls.keep"
+  printf '%s\n' '0 0  gray.png' '1 0  split.png' > "$T/walls.map"
+  _sw=$(mapcut -c) || fail "-c on the swapped map (both images cut)"
+  [ "$_sw" != "$_m" ] || fail "the memo answered a swapped map with the old one"
+  [ "$(awk '$1 == 0 && $2 == 0 { print $4; exit }' "$_sw")" \
+      = "$(awk '$1 == 1 && $2 == 0 { print $4; exit }' "$_m")" ] \
+    || fail "the swapped map's cell 0 0 is not gray's slice"
+  cp "$T/walls.keep" "$T/walls.map"
   # The layout moves: -c says so and cuts nothing; the full run cuts, and
   # its manifest is a NEW path with the old one gone.
   printf '%s\n' "DP-1 1000 1000 normal 1 0 0 1000 1000 landscape" \
