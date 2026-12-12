@@ -526,6 +526,12 @@ if [ -n "${HWDP_DESK:-}" ]; then
   done
   _bn=$(builtin_name 2>/dev/null) || _bn=
 else
+  # ONE panel probe for the ids below, and each candidate file computed only
+  # when the one before it is missing: the desk changing hook asks --grid,
+  # --wallpapers and --map at every dock, and they spent 85-110ms each on
+  # three probes, the shape (a compositor query) and the built-in's name,
+  # neither of which a desk with its own file needs (2026-12-12).
+  panels_remember
   _id=$(hwdp_id)
   if [ -z "$_id" ]; then
     [ "$MODE" = check ] && echo "hwdp surfaces: no displays attached"
@@ -534,11 +540,15 @@ else
   # THIS desk's file, then a generic one for its kind, then the files from
   # before desk files existed (under the desk id, then the plain id).
   _desk=$(desk_id)
-  for _f in "$DESKS/$_desk.conf" "$DESKS/$(shape).conf" \
-      "$SURF/$_desk.conf" "$SURF/$_id.conf"; do
+  for _f in "$DESKS/$_desk.conf" shape "$SURF/$_desk.conf" \
+      "$SURF/$_id.conf"; do
+    [ "$_f" = shape ] && _f=$DESKS/$(shape).conf
     if [ -f "$_f" ]; then _file=$_f; break; fi
   done
-  _bn=$(builtin_name)
+  case $MODE in
+    grid|wallpapers|default-wallpapers) _bn= ;;   # not asked below
+    *) _bn=$(builtin_name) ;;
+  esac
 fi
 if [ "$MODE" = write ]; then
   write_file
