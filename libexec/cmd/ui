@@ -195,9 +195,16 @@ if [ -z "${_rw:-}" ]; then
   [ -n "$_rw" ] && _why="${_why}px wide"
 fi
 # Fewer than three panels: a WALL (three or more) always takes the hi-res set,
-# the rule `shape` used to carry when it answered single | triple.
+# the rule `shape` used to carry when it answered single | triple, written
+# for a wall of IDENTICAL panels sized by width alone. A set target decides
+# outright instead: layout has scaled every panel to it, so the panels are
+# alike whatever they are, and three DIFFERENT ones (a laptop docked beside
+# two externals) scaled to ~108 ppi must not be handed the 244ppi numbers.
+# Found by `hwdp ui --explain`, 2026-12-12.
 _n=$(panel_count)
-if [ "$_n" -lt 3 ] && [ "${_rw:-99999}" -lt "$LODPI_MAX_W" ]; then
+_wall=0
+[ "$_n" -ge 3 ] && [ -z "${HWDP_TARGET_PPI:-}" ] && _wall=1
+if [ "$_wall" = 0 ] && [ "${_rw:-99999}" -lt "$LODPI_MAX_W" ]; then
   _set=lodpi
   [ -n "${HWDP_TARGET_PPI:-}" ] || _why="$_why, under $LODPI_MAX_W"
   _kitty=$UI_KITTY_LODPI; _title=$UI_TITLE_LODPI; _mako=$UI_MAKO_LODPI
@@ -205,9 +212,9 @@ if [ "$_n" -lt 3 ] && [ "${_rw:-99999}" -lt "$LODPI_MAX_W" ]; then
   _magnify=$UI_MAGNIFY_LODPI
 else
   _set=hidpi
-  if [ "$_n" -ge 3 ]; then
-    _why="$_n panels: three or more always take the hi-res set (the"
-    _why="$_why rule for a wall of identical panels), whatever else says"
+  if [ "$_wall" = 1 ]; then
+    _why="$_n panels: with no target, three or more take the hi-res set"
+    _why="$_why (the rule for a wall of identical panels)"
   elif [ -z "${HWDP_TARGET_PPI:-}" ] && [ -n "$_rw" ]; then
     _why="$_why, at or over $LODPI_MAX_W"
   fi

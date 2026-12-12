@@ -113,13 +113,8 @@ explain_align() {   # <rows>
     echo "  HWDP_TARGET_PPI is unset, so nothing scales them to match. Set"
     echo "  to the coarsest panel's $7 ppi, \`hwdp layout\` would give:"
     explain_what_if "$1" "$7"
-    if [ "$_n" -ge 3 ]; then
-      echo "  The sizes would stay the hi-res set even so: three or more"
-      echo "  panels always take it, whatever the target."
-    else
-      _ws=hidpi; [ "$7" -lt "$LODPI_MAX_PPI" ] && _ws=lodpi
-      echo "  and \`hwdp ui\` would then take the $_ws set."
-    fi
+    _ws=hidpi; [ "$7" -lt "$LODPI_MAX_PPI" ] && _ws=lodpi
+    echo "  and \`hwdp ui\` would then take the $_ws set."
   fi
   explain_drift "$1"
 }

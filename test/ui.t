@@ -207,6 +207,18 @@ _w=$(run ui 2>/dev/null) || fail "ui failed on two narrow panels"
   || fail "two narrow panels are not a wall and take lodpi: $_w"
 pass "a wall of three takes the hi-res set; two narrow panels do not"
 
+# ...but only with NO target. A target means layout scaled every panel to
+# it, so three DIFFERENT panels (laptop + two externals) at ~108 ppi take the
+# set the target is nearer, as one or two would. Found by --explain.
+set_wall 3
+_w=$(HWDP_TARGET_PPI=108 run ui 2>/dev/null) || fail "ui failed, wall+target"
+[ "$(val "$_w" CURSOR_SIZE)" = 32 ] \
+  || fail "a target below the midpoint must take lodpi on three panels: $_w"
+_w=$(HWDP_TARGET_PPI=200 run ui 2>/dev/null) || fail "ui failed, wall+target"
+[ "$(val "$_w" CURSOR_SIZE)" = 48 ] \
+  || fail "a target above the midpoint takes hidpi on three panels: $_w"
+pass "a target decides the set outright, even for three or more panels"
+
 # --- --outputs: a bar height PER DISPLAY, from its logical density ---------
 # The desk it was calibrated at: a 108ppi U2715H wants 32, a 163ppi 4K (here
 # portrait, so its millimetres swap) and a 244ppi laptop panel 48. Its own
@@ -275,10 +287,10 @@ for _w in 'DP-9 *scale 1.00 -> 1.00, shown 108 -> 108' \
     'eDP-1 *scale 1.00 -> 2.25, shown 244 -> 108'; do
   printf '%s\n' "$_e" | grep -q "$_w" || fail "what-if missing [$_w]: $_e"
 done
-printf '%s\n' "$_e" | grep -q 'three or more' \
-  || fail "the wall rule must overrule the what-if's set: $_e"
-printf '%s\n' "$_e" | grep -q 'would then take' \
-  && fail "three panels cannot take the lodpi set: $_e"
+printf '%s\n' "$_e" | grep -q 'would then take the lodpi set' \
+  || fail "a 108 target decides the set even on three panels: $_e"
+printf '%s\n' "$_e" | grep -q 'with no target, three or more' \
+  || fail "with no target the wall rule must be the reason: $_e"
 pass "--explain: the spread, and what a target at the coarsest would do"
 
 # Two panels: the densest decides, and the what-if's set can change.
