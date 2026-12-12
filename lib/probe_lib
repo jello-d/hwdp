@@ -116,7 +116,24 @@ probe_layout() {
 }
 
 # probe_panels: the kernel view. Always available on a Linux box with DRM.
-probe_panels() { probe_run panels; }
+# From the answer panels_remember kept, when a command asked for one: the
+# set cannot change meaningfully within one run, and `hwdp layout` asked
+# four times (both ids for the profile, both again for `docked`), each
+# probe reading and hashing every EDID, ~50ms (dragonfly, 2026-12-11).
+probe_panels() {
+  if [ -n "${_hwdp_panels_kept+x}" ]; then
+    [ -z "$_hwdp_panels_kept" ] || printf '%s\n' "$_hwdp_panels_kept"
+  else
+    probe_run panels
+  fi
+}
+# panels_remember: probe once, and answer every later probe_panels in this
+# process and its subshells from that. A plain variable, NEVER exported:
+# a child process (a hook, a provider) must probe for itself, or it would
+# inherit a set that may since have changed.
+panels_remember() {
+  _hwdp_panels_kept=$(probe_run panels) || _hwdp_panels_kept=
+}
 
 # hwdp_id: the HWDP (hardware display profile id) for the CONNECTED set. Each
 # connected connector's raw EDID is hashed, the hashes SORTED then hashed again,

@@ -229,6 +229,16 @@ printf '%s%s2.00%s9999x9999@1x1\n' "$edid" "$tab" "$tab" > "$T/sticky"
 gen=$(run layout)
 [ "$(scale_of "$gen" AAA111)" = 1.00 ] \
   || fail "changed signature did not recompute (kept the stale override)"
+# And the file is REWRITTEN only when its content changes: every run used
+# to rewrite it once per output, ~20ms each in every settle (2026-12-11).
+# The recompute above wrote it; a second run must leave it exactly alone.
+touch -d '2020-01-01' "$T/sticky"
+_before=$(cksum < "$T/sticky")
+run layout >/dev/null
+[ "$(cksum < "$T/sticky")" = "$_before" ] \
+  || fail "an unchanged run changed the sticky file"
+[ -z "$(find "$T/sticky" -newermt '2021-01-01')" ] \
+  || fail "an unchanged run rewrote the sticky file (mtime moved)"
 
 # --- emit: no matching profile -> synthesize ---------------------------------
 rm -f "$T/profiles/$desk.conf"

@@ -56,6 +56,7 @@ case "${1:-}" in
   *) echo "hwdp layout: unknown argument: $1 (try --help)" >&2; exit 2 ;;
 esac
 . "$HWDP_LIB/displayset_lib"
+panels_remember   # one probe for the whole run, not one per id asked
 
 # scale_for <res_w> <res_h> <mm_w> <mm_h>: the computed scale for one output.
 #
@@ -84,12 +85,12 @@ scale_for() {   # -> a scale >= 1.00, two decimals
 # the stored value when the signature matches (honouring a hand edit), else
 # adopt <computed>. Rewrites the output's line in $STICKY, prints the scale.
 resolve() {
-  _edid=$1; _sig=$2; _scale=$3
+  _edid=$1; _sig=$2; _scale=$3; _line=
   if [ -f "$STICKY" ]; then
     _line=$(awk -F"$TAB" -v e="$_edid" '$1==e{print;exit}' "$STICKY")
-    _cur=$(printf '%s' "$_line" | cut -f3)
-    if [ -n "$_line" ] && [ "$_cur" = "$_sig" ]; then
-      _scale=$(printf '%s' "$_line" | cut -f2)
+    # `name<TAB>scale<TAB>signature`, split in the shell, not by cut.
+    if [ -n "$_line" ] && [ "${_line##*"$TAB"}" = "$_sig" ]; then
+      _scale=${_line#*"$TAB"}; _scale=${_scale%%"$TAB"*}
     fi
   fi
   # CLAMP a sub-1 scale, wherever it came from: a stale entry left by the
@@ -101,6 +102,13 @@ resolve() {
     echo "hwdp layout: scale $_scale for '$_edid' is below 1 and cannot" \
       "render (the compositor floors it); using 1.00" >&2
     _scale=1.00
+  fi
+  # ALREADY RECORDED EXACTLY: write nothing. Every run rewrote the file once
+  # per output (a temp, a filter, a rename), ~20ms each in every settle, and
+  # bumped its mtime when nothing had changed (dragonfly, 2026-12-11).
+  if [ "$_line" = "$_edid$TAB$_scale$TAB$_sig" ]; then
+    printf '%s' "$_scale"
+    return 0
   fi
   # The temp goes BESIDE $STICKY, not in /tmp. A bare `mktemp` lands on
   # whatever /tmp is (usually tmpfs) and a `mv` from there to ~/.config
@@ -129,42 +137,53 @@ gen_template() {   # [template]
   _bn=$(builtin_name)
   _bm=$(awk -F"$TAB" -v b="$_bn" \
     '$1 == b { printf "%sx%s@%.3fHz", $4, $5, $6; exit }' "$_map")
-  while IFS= read -r _l; do
-    case $_l in
-      *'output "@builtin"'*)
-        _l=$(printf '%s\n' "$_l" | awk -v b="$_bn" -v m="$_bm" '{
-          sub(/"@builtin"/, "\"" b "\"")
-          if (m != "" && $0 !~ / mode / && $0 !~ / disable$/)
-            sub(/" /, "\" mode " m " ")
-          print }') ;;
-    esac
-    # An enabled line with no `transform` gets `transform normal`. kanshi
-    # leaves whatever a profile does not name UNCHANGED, while hwdp reads an
-    # absent transform as normal (config_rects), so a panel rotated before
-    # this profile applied STAYED rotated: swapping a portrait and a
-    # landscape at the desk turned one and not the other. Profiles written
-    # before the writer said it explicitly are what this is for.
-    case $_l in
-      *'output "'*' disable'|*' transform '*) ;;
-      *'output "'*) _l=$(printf '%s' "$_l" \
-                         | sed 's/ position / transform normal position /') ;;
-    esac
-    case $_l in
-      # A disabled output takes no scale: it occupies nothing, and the line is
-      # what keeps the profile MATCHING kanshi (see cmd/capture).
-      *'output "'*' disable') printf '%s\n' "$_l" ;;
-      *'output "'*)
-        _e=$(printf '%s' "$_l" | sed -n 's/.*output "\([^"]*\)".*/\1/p')
-        _v=$(awk -F"$TAB" -v e="$_e" '$1==e{print $2;exit}' "$_map")
-        [ -n "$_v" ] || [ ! -f "$STICKY" ] \
-          || _v=$(awk -F"$TAB" -v e="$_e" '$1==e{print $2;exit}' "$STICKY")
-        if [ -n "$_v" ]; then
-          printf '%s scale %s\n' \
-            "$(printf '%s' "$_l" | sed 's/ scale [0-9.]*//')" "$_v"
-        else printf '%s\n' "$_l"; fi ;;
-      *) printf '%s\n' "$_l" ;;
-    esac
-  done <"$_tpl"
+  # ONE awk pass. It was a shell loop starting several sed and awk runs per
+  # output line, once for this desk and once per other desk in the config,
+  # most of `hwdp layout`'s time in every settle (dragonfly, 2026-12-11).
+  # The rules, each as the loop had them:
+  # - "@builtin" becomes the live built-in, given its mode unless the line
+  #   names one or is a `disable`;
+  # - an enabled line with no `transform` gets `transform normal`. kanshi
+  #   leaves whatever a profile does not name UNCHANGED, while hwdp reads an
+  #   absent transform as normal (config_rects), so a panel rotated before
+  #   this profile applied STAYED rotated: swapping a portrait and a
+  #   landscape at the desk turned one and not the other. Profiles written
+  #   before the writer said it explicitly are what this is for;
+  # - an enabled line takes its scale: this session's (the map), else the
+  #   sticky file's, first match; a disabled one takes none: it occupies
+  #   nothing, and the line is what keeps the profile MATCHING kanshi (see
+  #   cmd/capture).
+  awk -v bn="$_bn" -v bm="$_bm" -v map="$_map" -v sticky="$STICKY" '
+    function first(file, arr,    l, f) {
+      while ((getline l < file) > 0) {
+        split(l, f, "\t")
+        if (!(f[1] in arr)) arr[f[1]] = f[2]
+      }
+      close(file)
+    }
+    BEGIN { first(map, M); if (sticky != "") first(sticky, S) }
+    {
+      l = $0
+      if (index(l, "output \"@builtin\"")) {
+        sub(/"@builtin"/, "\"" bn "\"", l)
+        if (bm != "" && l !~ / mode / && l !~ / disable$/)
+          sub(/" /, "\" mode " bm " ", l)
+      }
+      out = index(l, "output \"")
+      off = out && l ~ / disable$/
+      if (out && !off && !index(l, " transform "))
+        sub(/ position /, " transform normal position ", l)
+      if (out && !off) {
+        e = l; sub(/.*output "/, "", e)
+        if (index(e, "\"")) {
+          e = substr(e, 1, index(e, "\"") - 1)
+          v = (e in M) ? M[e] : ""
+          if (v == "" && (e in S)) v = S[e]
+          if (v != "") { sub(/ scale [0-9.]*/, "", l); l = l " scale " v }
+        }
+      }
+      print l
+    }' "$_tpl"
 }
 
 # RE-PLACE an authored profile whose sizes changed since capture, rewriting
