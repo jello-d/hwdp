@@ -150,10 +150,14 @@ env -i PATH="$T/bin:/usr/bin:/bin" HOME="$T/home" WAYLAND_DISPLAY=wayland-test \
   HWDP_DRM="$T/drm" XDG_RUNTIME_DIR="$T/run" KANSHI_PROFILES="$T/profiles" \
   KANSHI_STICKY="$T/sticky" KANSHI_OUT="$T/legacy.out" \
   KANSHI_TEMPLATE="$T/legacy.conf" sh "$KA" layout >/dev/null 2>&1
-grep -q 'SN-DP-2" .*transform normal position ' "$T/legacy.out" \
-  || fail "a legacy line must get transform normal: $(cat "$T/legacy.out")"
-grep -q 'SN-DP-1" .*transform 90 position ' "$T/legacy.out" \
-  || fail "a rotated legacy line must keep its own: $(cat "$T/legacy.out")"
+# The FIRST block only: the config carries every desk's profile since
+# 189d18a, the original (which says transform normal) among them, so a
+# search of the whole file passed whatever the legacy block said.
+sed -n '1,/^}/p' "$T/legacy.out" > "$T/legacy.first"
+grep -q 'SN-DP-2" .*transform normal position ' "$T/legacy.first" \
+  || fail "a legacy line must get transform normal: $(cat "$T/legacy.first")"
+grep -q 'SN-DP-1" .*transform 90 position ' "$T/legacy.first" \
+  || fail "a rotated legacy line must keep its own: $(cat "$T/legacy.first")"
 grep -q 'no supervisor is running' "$T/err" \
   || fail "with no supervisor it must say so: $(cat "$T/err")"
 grep -q 'SN-DP-2" .*position 2160,840 ' "$T/out" \
