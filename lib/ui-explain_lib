@@ -1,0 +1,176 @@
+# ui-explain_lib: `hwdp ui --explain`, the sizing answer as a REPORT.
+#
+# Sourced by cmd/ui AFTER it has decided, so it explains the decision that
+# was made rather than re-deriving one: the set and the reason come from
+# cmd/ui's own variables (_set, _why, _n, the key values and _ovk, the keys
+# the override supplied). What it adds is the PICTURE behind them:
+#
+#   - every panel's density as BUILT (mode width over its millimetres) and as
+#     SHOWN (logical width after rotation and scale over the millimetres along
+#     the logical x axis), the latter being what one logical pixel measures;
+#   - what the bar (per panel, the --outputs rule) and the cursor (one value
+#     for the session) come to in millimetres on each panel, which is the
+#     alignment the user actually sees;
+#   - the spread of shown densities, and what HWDP_TARGET_PPI does: when set,
+#     whether each panel sits at the scale the target asks (a sticky scale
+#     can differ); when unset on a mixed desk, what aligning on the coarsest
+#     panel would give, through the SAME scale_for `hwdp layout` applies.
+#
+# Nothing parses this; it is for a person, so it may change freely.
+
+# explain_rows: one TAB line per enabled output, from the layout provider:
+#   conn mode_w mode_h mm_x built shown scale bar bar_mm cur_mm mm_w mm_h tx
+# Prints nothing without a session.
+explain_rows() {
+  probe_layout 2>/dev/null | awk -F"$TAB" -v OFS="$TAB" \
+    -v hi="$UI_BAR_HIDPI" -v lo="$UI_BAR_LODPI" -v max="$BAR_LODPI_MAX_PPI" \
+    -v cur="${_cursor:-0}" "$HWDP_AWK_LOGICAL"'
+    $12 == 1 && $3 + 0 > 0 {
+      tx = $8; s = ($9 + 0 > 0) ? $9 + 0 : 1
+      lsize($3, $4, tx, s)
+      rot = (tx ~ /(^|-)(90|270)$/)
+      mm = rot ? $6 + 0 : $5 + 0
+      built = ($5 + 0 > 0) ? int($3 / ($5 / 25.4) + 0.5) : 0
+      shown = (mm > 0) ? int(LW / (mm / 25.4) + 0.5) : 0
+      bar = (shown > 0 && shown < max) ? lo : hi
+      bmm = (shown > 0) ? sprintf("%.1f", bar * 25.4 / (LW / (mm / 25.4))) : "?"
+      cmm = (shown > 0 && cur > 0) ? \
+        sprintf("%.1f", cur * 25.4 / (LW / (mm / 25.4))) : "?"
+      print $2, $3, $4, mm, built, shown, sprintf("%.2f", s), bar, bmm, \
+        cmm, $5 + 0, $6 + 0, tx
+    }'
+}
+
+explain_table() {   # <rows>
+  printf '%-8s %-10s %5s %6s %6s %6s  %-11s %s\n' panel mode mm built \
+    scale shown bar cursor
+  printf '%s\n' "$1" | while IFS="$TAB" read -r _c _w _h _mm _b _s _sc _bar \
+      _bmm _cmm _mw _mh _tx; do
+    printf '%-8s %-10s %5s %6s %6s %6s  %-11s %s\n' "$_c" "${_w}x$_h" \
+      "$_mm" "$_b" "$_sc" "$_s" "$_bar ${_bmm}mm" "${_cursor:-?} ${_cmm}mm"
+  done
+  echo "  mm: the panel's width along the screen's x axis (its height when"
+  echo "  turned); built: pixels per inch of the panel itself; shown: per"
+  echo "  inch of LOGICAL pixels after the scale, which is what every size"
+  echo "  below is measured in. bar is per panel; cursor is one for all."
+}
+
+# explain_what_if <rows> <target>: each panel's scale under that target,
+# through layout's own scale_for, and the shown density it would give.
+explain_what_if() {
+  printf '%s\n' "$1" | while IFS="$TAB" read -r _c _w _h _mm _b _s _sc _bar \
+      _bmm _cmm _mw _mh _tx; do
+    _ns=$(HWDP_TARGET_PPI=$2 scale_for "$_w" "$_h" "$_mw" "$_mh")
+    _np=$(awk -v w="$_w" -v h="$_h" -v t="$_tx" -v s="$_ns" -v mm="$_mm" \
+      "$HWDP_AWK_LOGICAL"'BEGIN {
+        lsize(w, h, t, s)
+        printf "%d", (mm > 0) ? LW / (mm / 25.4) + 0.5 : 0 }')
+    printf '    %-8s scale %s -> %s, shown %s -> %s ppi\n' "$_c" "$_sc" \
+      "$_ns" "$_s" "$_np"
+  done
+}
+
+# explain_drift <rows>: a panel whose live scale is not the one layout would
+# compute now (a sticky scale kept from before, or a hand edit).
+explain_drift() {
+  printf '%s\n' "$1" | while IFS="$TAB" read -r _c _w _h _mm _b _s _sc _bar \
+      _bmm _cmm _mw _mh _tx; do
+    _want=$(scale_for "$_w" "$_h" "$_mw" "$_mh")
+    [ "$_want" = "$_sc" ] && continue
+    echo "  $_c runs at $_sc where the rule computes $_want: a sticky"
+    echo "    scale kept from earlier, or one set by hand"
+  done
+}
+
+explain_align() {   # <rows>
+  _ex=$(printf '%s\n' "$1" | awk -F"$TAB" '$6 > 0 {
+      if (!n++ || $6 > hi) { hi = $6; hn = $1 }
+      if (n == 1 || $6 < lo) { lo = $6; ln = $1 }
+      if (!bl || $5 < bl) bl = $5
+    } END { if (n) printf "%d %s %d %s %d %d %.2f", n, hn, hi, ln, lo, bl,
+      (lo > 0) ? hi / lo : 0 }')
+  set -- "$1" $_ex
+  echo
+  if [ "${2:-0}" -lt 2 ]; then
+    echo "ALIGNMENT: one panel with a known size, nothing to line up"
+  else
+    echo "ALIGNMENT: shown density runs from $4 ppi ($3) to $6 ppi ($5),"
+    echo "  ${8}x apart"
+    if awk -v r="$8" 'BEGIN { exit !(r > 1.25) }'; then
+      echo "  over 1.25x, so MIXED: the session-wide keys are one value," \
+        "sized for"
+      echo "  the densest, and come out ${8}x larger on $5 than on $3."
+    else
+      echo "  within 1.25x: one set of sizes fits every panel."
+    fi
+  fi
+  if [ -n "${HWDP_TARGET_PPI:-}" ]; then
+    echo "  HWDP_TARGET_PPI=$HWDP_TARGET_PPI: \`hwdp layout\` scales each" \
+      "panel toward it,"
+    echo "  in quarter steps, never below 1.00 and never above 3.00."
+  elif [ "${2:-0}" -ge 2 ] \
+      && awk -v r="$8" 'BEGIN { exit !(r > 1.25) }'; then
+    echo "  HWDP_TARGET_PPI is unset, so nothing scales them to match. Set"
+    echo "  to the coarsest panel's $7 ppi, \`hwdp layout\` would give:"
+    explain_what_if "$1" "$7"
+    if [ "$_n" -ge 3 ]; then
+      echo "  The sizes would stay the hi-res set even so: three or more"
+      echo "  panels always take it, whatever the target."
+    else
+      _ws=hidpi; [ "$7" -lt "$LODPI_MAX_PPI" ] && _ws=lodpi
+      echo "  and \`hwdp ui\` would then take the $_ws set."
+    fi
+  fi
+  explain_drift "$1"
+}
+
+explain_keys() {
+  echo
+  # The reason is built from parts of any length, so wrap it to 78.
+  printf 'SET: %s, because %s\n' "$_set" "${_why:-?}" | awk '{
+    line = ""
+    for (i = 1; i <= NF; i++) {
+      if (line != "" && length(line) + 1 + length($i) > 78) {
+        print line; line = "  " $i
+      } else line = (line == "") ? $i : line " " $i
+    }
+    print line }'
+  echo "  calibrated by eye, not a formula: lodpi at ~92 ppi, hidpi at ~244"
+  echo "  ppi; a target takes the nearer one (the midpoint is $LODPI_MAX_PPI)."
+  echo "  Bars: $UI_BAR_LODPI under $BAR_LODPI_MAX_PPI shown ppi, else" \
+    "$UI_BAR_HIDPI."
+  echo
+  for _kv in "KITTY_FONT=$_kitty" "TITLE_FONT=$_title" "MAKO_FONT=$_mako" \
+      "LOCK_RADIUS=$_lockr" "CURSOR_SIZE=$_cursor" "MAGNIFY=$_magnify"; do
+    _k=${_kv%%=*}
+    case " $_ovk " in
+      *" $_k "*) _src="from the override" ;;
+      *) if [ -z "${_kv#*=}" ]; then
+           _src="$_set: empty, the app keeps its own setting"
+         else
+           _src="the $_set set"
+         fi ;;
+    esac
+    printf '  %-30s %s\n' "$_kv" "$_src"
+  done
+  if [ -f "$_ovr" ]; then
+    echo "  override file: $_ovr"
+  else
+    echo "  no override file ($_ovr)"
+  fi
+}
+
+explain_report() {
+  _rows=$(explain_rows)
+  echo "hwdp ui --explain: $_n panel(s), shape $(shape)"
+  echo
+  if [ -n "$_rows" ]; then
+    explain_table "$_rows"
+    explain_align "$_rows"
+  else
+    echo "NO SESSION: the kernel lists the panels but not their"
+    echo "millimetres, so density cannot be measured; width decides."
+    probe_panels | awk -F"$TAB" '{ printf "  %-8s %sx%s\n", $2, $3, $4 }'
+  fi
+  explain_keys
+}

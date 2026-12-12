@@ -92,6 +92,14 @@ line per enabled output, the bar height 32 below
 .B BAR_LODPI_MAX_PPI
 (130) logical ppi and 48 otherwise, calibrated at a real desk rather than
 derived. PPI is 0 when the EDID gives no size, which takes 48. Needs a session.
+.B \-\-explain
+prints the same decision as a report for a person: each panel's density as
+built and as shown after its scale, what the bar and the cursor measure on it
+in millimetres, how far apart the panels are, which set was chosen and why,
+where each key came from, and what
+.B HWDP_TARGET_PPI
+does, or would do set to the coarsest panel's density, to line them up.
+Nothing should parse it.
 .TP
 .B hwdp geometry
 Print one line per enabled output:

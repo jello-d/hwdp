@@ -66,6 +66,11 @@ sees panels more than 25% apart, `hwdp ui` names them with their ppi on stderr,
 sizes for the **densest** (oversized on a coarse panel is clumsy but readable;
 the reverse is microscopic), still emits a full set of keys and still exits 0.
 
+`hwdp ui --explain` shows all of this for the desk in front of you: each
+panel's density as built and as shown, what the bar and the cursor measure
+on each in millimetres, which set was chosen and why, and what a target at
+the coarsest panel's density would scale each panel to.
+
 `layout`, `capture` and `watch` are the kanshi adapter and make no apology for
 naming it; everything below them is compositor-agnostic.
 

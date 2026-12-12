@@ -238,3 +238,86 @@ rm -f "$T/user/layout/10-desk"
 pass "--outputs: 32 under 130 logical ppi, else 48; no size is 48; off is out"
 _o=$(run ui --bogus 2>&1) && fail "an unknown argument must be refused"
 pass "ui refuses an unknown argument"
+
+# --- --explain: the same decision as a report, showing the alignment -------
+# The user's ask (2026-12-12): show how the sizes line up across panels by
+# density. Pinned: each panel's built and shown ppi and what the bar and the
+# cursor measure on it; the spread; the what-if a target gives, through
+# layout's own scale_for; the wall rule overruling that what-if; a live scale
+# that differs from the target's; the reason for the set; where each key
+# came from; and that plain `hwdp ui` is untouched (the key tests above).
+desk_stub() {   # <lines of the layout record>
+  mkdir -p "$T/user/layout"
+  printf '#!/bin/sh\nprintf "%%b" "%s"\n' "$1" > "$T/user/layout/10-desk"
+  chmod +x "$T/user/layout/10-desk"
+}
+U='U2715H\tDP-9\t2560\t1440\t600\t340\t60\tnormal\t1\t320\t225\t1\n'
+P='P2721Q\tDP-7\t3840\t2160\t600\t340\t60\t270\t1\t2880\t0\t1\n'
+L='Samsung\teDP-1\t2880\t1800\t300\t190\t120\tnormal\t1\t0\t1665\t1\n'
+set_wall 3
+desk_stub "$U$P$L"
+_e=$(run ui --explain 2>"$T/ex.err") || fail "--explain failed: $_e"
+[ -s "$T/ex.err" ] && fail "--explain wrote to stderr: $(cat "$T/ex.err")"
+row() { printf '%s\n' "$_e" | awk -v c="$1" '$1 == c'; }
+row DP-9 | grep -q '600 *108 *1.00 *108 *32 7.5mm *48 11.2mm' \
+  || fail "DP-9's row: $(row DP-9)"
+# Turned: its millimetres along x are the panel's height, 340.
+row DP-7 | grep -q '340 *163 *1.00 *161 *48 7.6mm *48 7.6mm' \
+  || fail "DP-7 (portrait) row: $(row DP-7)"
+row eDP-1 | grep -q '300 *244 *1.00 *244 *48 5.0mm *48 5.0mm' \
+  || fail "eDP-1's row: $(row eDP-1)"
+pass "--explain: built and shown ppi, and the bar and cursor in mm, per panel"
+
+printf '%s\n' "$_e" | grep -q '2.26x apart' || fail "no spread: $_e"
+printf '%s\n' "$_e" | grep -q 'MIXED' || fail "not called mixed: $_e"
+for _w in 'DP-9 *scale 1.00 -> 1.00, shown 108 -> 108' \
+    'DP-7 *scale 1.00 -> 1.50, shown 161 -> 108' \
+    'eDP-1 *scale 1.00 -> 2.25, shown 244 -> 108'; do
+  printf '%s\n' "$_e" | grep -q "$_w" || fail "what-if missing [$_w]: $_e"
+done
+printf '%s\n' "$_e" | grep -q 'three or more' \
+  || fail "the wall rule must overrule the what-if's set: $_e"
+printf '%s\n' "$_e" | grep -q 'would then take' \
+  && fail "three panels cannot take the lodpi set: $_e"
+pass "--explain: the spread, and what a target at the coarsest would do"
+
+# Two panels: the densest decides, and the what-if's set can change.
+set_wall 2
+desk_stub "$U$L"
+_e=$(run ui --explain 2>&1) || fail "--explain on two panels: $_e"
+printf '%s\n' "$_e" | grep -q 'densest panel, eDP-1, is 2880px wide, at' \
+  || fail "the reason must name the densest panel: $_e"
+printf '%s\n' "$_e" | grep -q 'would then take the lodpi set' \
+  || fail "a 108 target on two panels takes lodpi: $_e"
+pass "--explain: two panels say which decided, and the target's set"
+
+# A target with every panel still at 1.00: each one off the rule is named.
+_e=$(HWDP_TARGET_PPI=108 run ui --explain 2>&1) || fail "with a target: $_e"
+printf '%s\n' "$_e" \
+  | grep -q 'eDP-1 runs at 1.00 where the rule computes 2.25' \
+  || fail "a scale off the target's must be named: $_e"
+printf '%s\n' "$_e" | grep -q 'DP-9 runs at' \
+  && fail "DP-9 is at the target's scale already: $_e"
+printf '%s\n' "$_e" | grep -q 'HWDP_TARGET_PPI=108 is below 168' \
+  || fail "the reason must name the target: $_e"
+pass "--explain: under a target, a panel off its scale is named"
+
+# The override, key by key.
+_id=$(run id)
+printf 'CURSOR_SIZE=40\n' > "$T/profiles/$_id.ui"
+_e=$(run ui --explain 2>&1) || fail "with an override: $_e"
+printf '%s\n' "$_e" | grep -q 'CURSOR_SIZE=40 *from the override' \
+  || fail "an overridden key must say so: $_e"
+printf '%s\n' "$_e" | grep -q 'MAGNIFY=3 *the hidpi set' \
+  || fail "the rest come from the set: $_e"
+rm -f "$T/profiles/$_id.ui"
+pass "--explain: each key says where it came from"
+
+# Headless: no millimetres, so it says so and width decides.
+rm -f "$T/user/layout/10-desk"
+set_panel 1920
+_e=$(run ui --explain 2>&1) || fail "--explain headless: $_e"
+printf '%s\n' "$_e" | grep -q 'NO SESSION' || fail "headless not said: $_e"
+printf '%s\n' "$_e" | grep -q 'the panel is 1920px wide, under 2560' \
+  || fail "headless reason: $_e"
+pass "--explain: headless, width decides and it says so"

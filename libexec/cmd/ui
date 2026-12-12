@@ -48,6 +48,15 @@
 #                 the logical x axis), so a scaled output counts as scaled;
 #                 0 when the EDID gives no size, and then the 48 set, which
 #                 is the harmless answer.
+#
+#   hwdp ui --explain    the same answer as a REPORT for a person: every
+#                        panel's density as built (ppi) and as shown after
+#                        its scale, what the bar and the cursor come to in
+#                        millimetres on each, how far apart the panels are,
+#                        which set was chosen and why, where each key came
+#                        from, and what HWDP_TARGET_PPI does (or would do) to
+#                        line the densities up. Read it when a size looks
+#                        wrong; nothing parses it.
 set -eu
 . "$HWDP_LIB/displayset_lib"
 
@@ -69,9 +78,11 @@ UI_BAR_HIDPI=${UI_BAR_HIDPI:-48}
 UI_BAR_LODPI=${UI_BAR_LODPI:-32}
 BAR_LODPI_MAX_PPI=${BAR_LODPI_MAX_PPI:-130}
 
+_explain=
 case "${1:-}" in
   -h|--help) . "$HWDP_LIB/help_lib"; help_print "$0"; exit 0 ;;
   '') ;;
+  --explain) _explain=1 ;;
   --outputs)
     if ! _rec=$(probe_layout) || [ -z "$_rec" ]; then
       echo "hwdp ui: --outputs needs a session (no layout provider" \
@@ -122,9 +133,12 @@ if [ -n "${HWDP_TARGET_PPI:-}" ]; then
   _mixed_warn=0
   if [ "${HWDP_TARGET_PPI:-0}" -lt "${LODPI_MAX_PPI:-168}" ] 2>/dev/null; then
     _rw=0                 # below the midpoint: the lodpi calibration
+    _why="HWDP_TARGET_PPI=$HWDP_TARGET_PPI is below $LODPI_MAX_PPI, the"
   else
     _rw=$LODPI_MAX_W      # at or above: the hidpi calibration
+    _why="HWDP_TARGET_PPI=$HWDP_TARGET_PPI is at or over $LODPI_MAX_PPI, the"
   fi
+  _why="$_why midpoint between the two calibrations"
 fi
 
 # NO TARGET: every output is at scale 1, so physical density differences are
@@ -146,7 +160,9 @@ fi
 # headless there is nothing to compare and nothing to warn about.
 if [ "$_mixed_warn" = 1 ]; then
   _dens=$(outputs 2>/dev/null | awk -F"$TAB" '
-    $3 + 0 > 0 && $5 + 0 > 0 { printf "%d\t%d\t%s\n", $3 / ($5 / 25.4), $3, $1 }
+    $3 + 0 > 0 && $5 + 0 > 0 {
+      printf "%d\t%d\t%s\t%s\n", $3 / ($5 / 25.4), $3, $1, $2
+    }
   ' | sort -rn)
   if [ "$(printf '%s\n' "$_dens" | grep -c .)" -gt 1 ]; then
     _hi=$(printf '%s\n' "$_dens" | head -1 | cut -f1)
@@ -154,9 +170,10 @@ if [ "$_mixed_warn" = 1 ]; then
     # 25% apart is the line: two of the same model vary a little through EDID
     # rounding, and a warning that cries wolf gets ignored when it matters.
     _far='BEGIN { exit !(l > 0 && h / l > 1.25) }'
-    if awk -v h="$_hi" -v l="$_lo" "$_far"; then
+    if [ -z "$_explain" ] && awk -v h="$_hi" -v l="$_lo" "$_far"; then
       echo "hwdp ui: MIXED DPI: these panels differ in physical density:" >&2
-      printf '%s\n' "$_dens" | while IFS="$(printf '\t')" read -r _p _w _n; do
+      printf '%s\n' "$_dens" \
+        | while IFS="$(printf '\t')" read -r _p _w _n _c; do
         echo "hwdp ui:   ${_n:-?} ${_w}px wide, ${_p} ppi" >&2
       done
       echo "hwdp ui: sizing for the densest; it will be oversized on the" \
@@ -164,20 +181,36 @@ if [ "$_mixed_warn" = 1 ]; then
         "instead." >&2
     fi
     _rw=$(printf '%s\n' "$_dens" | head -1 | cut -f2)
+    _why="the densest panel, $(printf '%s\n' "$_dens" | head -1 | cut -f4),"
+    _why="$_why is ${_rw}px wide"
   fi
 fi
 
 # An unknown width (a connector the kernel listed no modes for) falls to hidpi,
 # which mirrors the static configs and is the harmless answer when we cannot
 # tell.
-[ -n "${_rw:-}" ] || _rw=$(panel_width)
+if [ -z "${_rw:-}" ]; then
+  _rw=$(panel_width)
+  _why="the panel is ${_rw:-of unknown width (hidpi is the harmless answer)}"
+  [ -n "$_rw" ] && _why="${_why}px wide"
+fi
 # Fewer than three panels: a WALL (three or more) always takes the hi-res set,
 # the rule `shape` used to carry when it answered single | triple.
-if [ "$(panel_count)" -lt 3 ] && [ "${_rw:-99999}" -lt "$LODPI_MAX_W" ]; then
+_n=$(panel_count)
+if [ "$_n" -lt 3 ] && [ "${_rw:-99999}" -lt "$LODPI_MAX_W" ]; then
+  _set=lodpi
+  [ -n "${HWDP_TARGET_PPI:-}" ] || _why="$_why, under $LODPI_MAX_W"
   _kitty=$UI_KITTY_LODPI; _title=$UI_TITLE_LODPI; _mako=$UI_MAKO_LODPI
   _lockr=$UI_LOCK_RADIUS_LODPI; _cursor=$UI_CURSOR_LODPI
   _magnify=$UI_MAGNIFY_LODPI
 else
+  _set=hidpi
+  if [ "$_n" -ge 3 ]; then
+    _why="$_n panels: three or more always take the hi-res set (the"
+    _why="$_why rule for a wall of identical panels), whatever else says"
+  elif [ -z "${HWDP_TARGET_PPI:-}" ] && [ -n "$_rw" ]; then
+    _why="$_why, at or over $LODPI_MAX_W"
+  fi
   _kitty=; _title=$UI_TITLE_HIDPI; _mako=; _lockr=; _cursor=$UI_CURSOR_HIDPI
   _magnify=$UI_MAGNIFY_HIDPI
 fi
@@ -186,6 +219,7 @@ fi
 # with spaces (TITLE_FONT=Lato Semibold 12) needs no quoting and nothing in the
 # file is ever executed.
 _ovr=$PROFILES/$(hwdp_id).ui
+_ovk=
 if [ -f "$_ovr" ]; then
   _k=$(sed -n 's/^KITTY_FONT=//p' "$_ovr" | head -1)
   _t=$(sed -n 's/^TITLE_FONT=//p' "$_ovr" | head -1)
@@ -193,12 +227,18 @@ if [ -f "$_ovr" ]; then
   _lr=$(sed -n 's/^LOCK_RADIUS=//p' "$_ovr" | head -1)
   _cs=$(sed -n 's/^CURSOR_SIZE=//p' "$_ovr" | head -1)
   _mg=$(sed -n 's/^MAGNIFY=//p' "$_ovr" | head -1)
-  [ -n "$_k" ]  && _kitty=$_k
-  [ -n "$_t" ]  && _title=$_t
-  [ -n "$_m" ]  && _mako=$_m
-  [ -n "$_lr" ] && _lockr=$_lr
-  [ -n "$_cs" ] && _cursor=$_cs
-  [ -n "$_mg" ] && _magnify=$_mg
+  [ -n "$_k" ]  && _kitty=$_k && _ovk="$_ovk KITTY_FONT"
+  [ -n "$_t" ]  && _title=$_t && _ovk="$_ovk TITLE_FONT"
+  [ -n "$_m" ]  && _mako=$_m && _ovk="$_ovk MAKO_FONT"
+  [ -n "$_lr" ] && _lockr=$_lr && _ovk="$_ovk LOCK_RADIUS"
+  [ -n "$_cs" ] && _cursor=$_cs && _ovk="$_ovk CURSOR_SIZE"
+  [ -n "$_mg" ] && _magnify=$_mg && _ovk="$_ovk MAGNIFY"
+fi
+
+if [ -n "$_explain" ]; then
+  . "$HWDP_LIB/ui-explain_lib"
+  explain_report
+  exit 0
 fi
 
 printf 'KITTY_FONT=%s\n'  "$_kitty"
