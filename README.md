@@ -118,7 +118,11 @@ hwdp ships mechanisms, not policy. An integrator wires the specifics:
   executable in
   `$HWDP_HOOK_ROOT/<edge>.d/*` (default `~/.config/hwdp/hooks`) and a machine
   root `$HWDP_MACHINE_HOOKS/<edge>.d/*` (default `/etc/hwdp/hooks`), machine
-  first then user, fail-soft. Edges: `pre` (before kanshi starts, backgrounded)
+  first then user, one after another, fail-soft. A hook named
+  `*_alongside` instead starts as the edge begins, beside the others (told
+  `HWDP_ALONGSIDE=1`), and the edge ends when every hook has: for a reaction
+  that needs the new display set but not what the earlier hooks do to it.
+  Edges: `pre` (before kanshi starts, backgrounded)
   and `changed` (after kanshi is up and on every config-change burst);
   `unmapped` (a desk that needs a layout profile and has none, once the set
   has held still `HWDP_UNMAPPED_SETTLE` seconds, at login and after a

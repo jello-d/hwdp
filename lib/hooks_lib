@@ -92,31 +92,62 @@ HWDP_MACHINE_HOOKS=${HWDP_MACHINE_HOOKS:-/etc/hwdp/hooks}
 # bit, and as a PROVIDER that is merely not executable, which probe_run skips
 # in silence, making it look like a legitimate abstention. test/contract.t
 # already fails that one; this closes the matching hole on the hook side.
+# ALONGSIDE: a hook whose name ends in `_alongside` (`40-usher_alongside`)
+# does not wait its turn. Every one starts first, at once, in the background;
+# then the others run one after another in name order as always; the edge is
+# done when ALL have finished, so a caller still waits for the whole
+# reaction. Each is told so as HWDP_ALONGSIDE=1. The name is the
+# integrator's choice, so hwdp still names no hook: it is for a hook that
+# needs the display set but not what an earlier hook does to it, or that
+# waits for that itself (measured 2026-12-11: the window placer ran 2.1s
+# after a desk change, waiting out a hook it needed only the first step of).
+# An hwdp that predates this runs such a hook in its name order, which is
+# the old behaviour, so the integrator need not know which hwdp it has.
 run_hooks() {   # <edge>; sets HWDP_HOOK_FAILURES
   _edge=$1
   HWDP_HOOK_FAILURES=0
   HWDP_EDGE=$_edge
   export HWDP_EDGE
-  for _root in "$HWDP_MACHINE_HOOKS" "$HWDP_HOOK_ROOT"; do
-    [ -d "$_root/$_edge.d" ] || continue
-    for _h in "$_root/$_edge.d"/*; do
-      [ -f "$_h" ] || continue
-      if [ ! -x "$_h" ]; then
-        HWDP_HOOK_FAILURES=$((HWDP_HOOK_FAILURES + 1))
-        echo "${HWDP_HOOK_TAG:-hwdp}: hook $_edge.d/$(basename "$_h") is NOT" \
-             "EXECUTABLE, so it did not run (chmod +x, or rename it with a" \
-             "leading dot to disable it deliberately)" >&2
-        continue
-      fi
-      HWDP_HOOK=$_edge.d/$(basename "$_h"); export HWDP_HOOK
-      "$_h" 8>&- 9>&- || {
-        HWDP_HOOK_FAILURES=$((HWDP_HOOK_FAILURES + 1))
-        echo "${HWDP_HOOK_TAG:-hwdp}: hook $_edge.d/$(basename "$_h")" \
-             "failed" >&2
-      }
+  unset HWDP_ALONGSIDE
+  _hjobs=
+  for _hpass in alongside ordered; do
+    for _root in "$HWDP_MACHINE_HOOKS" "$HWDP_HOOK_ROOT"; do
+      [ -d "$_root/$_edge.d" ] || continue
+      for _h in "$_root/$_edge.d"/*; do
+        [ -f "$_h" ] || continue
+        _hn=$(basename "$_h")
+        case $_hpass:$_hn in
+          ordered:*_alongside) continue ;;
+          alongside:*_alongside|ordered:*) ;;
+          *) continue ;;
+        esac
+        hook_runnable "$_h" || continue
+        HWDP_HOOK=$_edge.d/$_hn; export HWDP_HOOK
+        if [ "$_hpass" = alongside ]; then
+          HWDP_ALONGSIDE=1 "$_h" 8>&- 9>&- &
+          _hjobs="$_hjobs $!:$_hn"
+        else
+          "$_h" 8>&- 9>&- || hook_failed "$_hn"
+        fi
+      done
     done
   done
+  for _hj in $_hjobs; do
+    wait "${_hj%%:*}" || hook_failed "${_hj#*:}"
+  done
   return 0
+}
+hook_runnable() {   # <path>: 0 if it may run; else counted and said
+  [ -x "$1" ] && return 0
+  HWDP_HOOK_FAILURES=$((HWDP_HOOK_FAILURES + 1))
+  echo "${HWDP_HOOK_TAG:-hwdp}: hook $_edge.d/$(basename "$1") is NOT" \
+       "EXECUTABLE, so it did not run (chmod +x, or rename it with a" \
+       "leading dot to disable it deliberately)" >&2
+  return 1
+}
+hook_failed() {   # <name>
+  HWDP_HOOK_FAILURES=$((HWDP_HOOK_FAILURES + 1))
+  echo "${HWDP_HOOK_TAG:-hwdp}: hook $_edge.d/$1 failed" >&2
 }
 
 # Count the executable hooks on an edge, so a caller can report "ran N" and, in

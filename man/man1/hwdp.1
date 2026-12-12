@@ -681,7 +681,12 @@ is told the edge that fired it as
 .B HWDP_EDGE
 and its own name as
 .BR HWDP_HOOK " (" pre.d/10-name ),
-which whatever it starts inherits. A
+which whatever it starts inherits. Hooks run one after another, machine
+root first, each root by name; a hook whose name ends in
+.B _alongside
+instead starts as the edge begins, beside them, with
+.B HWDP_ALONGSIDE=1
+set, and the edge completes only when every hook has finished. A
 .B changed
 hook is also told the desk it fires for as
 .B HWDP_DESK_NOW
