@@ -708,7 +708,12 @@ REGENERATED, kanshi reloads, and the
 .B changed
 hooks run only once kanshi has said it applied (bounded at 5 seconds), so
 they see the layout the profile describes rather than the one the compositor
-improvised. Its profiles describe
+improvised. When kanshi has already applied, by itself, a profile laying
+the outputs out exactly as the regenerated config's would (the config
+carries every desk, so on a dock or an undock it usually has), that verdict
+is the one they wait for: they run at once and the reload happens beside
+them. Not when a compositor-config change is in the same burst, since a
+compositor may reset its outputs on a reload. Its profiles describe
 the outputs that existed when it was written, so a reload alone would re-read a
 file that does not mention the new panel. The fingerprint is the same probe
 .B hwdp id

@@ -97,6 +97,11 @@ settle_run="$_rt/watch.$$.settling"
 # settle was scheduled, so a link that keeps flapping cannot hold the layout
 # off for ever.
 kernel_f="$_rt/watch.$$.kernel"
+# A COMPOSITOR-CONFIG event is in the settle's burst. Only a settle with
+# none may fire its hooks on kanshi's own verdict (see kanshi_applied): a
+# compositor that resets its outputs on a config reload leaves that verdict
+# stale, which is the reason a config event reloads kanshi at all.
+config_due="$_rt/watch.$$.config"
 : "${HWDP_SETTLE_MAX_MS:=3000}"
 settle_gen=0
 
@@ -217,8 +222,33 @@ KANSHI_VERDICT="$KANSHI_VERDICT|^no profile matched|failed"
 
 hup_kanshi() {  # reload this session's kanshi, and no one else's
   for p in $(session_kanshi_pids); do
+    kanshi_loading "$p"
     kill -HUP "$p" 2>/dev/null || true
   done
+}
+
+# WHAT KANSHI HAS LOADED, kept as a copy taken as it is told to read it
+# (start and every reload through this file), in kanshi.<pid>.loaded: the
+# config file moves on before kanshi reads it again, and kanshi_applied must
+# know the profile kanshi applied as kanshi has it, not as it is now. Its
+# own command line names the file, so no second copy of that path lives
+# here. A reload by anything else is not seen, which kanshi_applied answers
+# with a profile that differs, so the settle waits, as it always did.
+kanshi_config_of() {   # <pid>
+  tr '\0' '\n' < "/proc/$1/cmdline" 2>/dev/null \
+    | awk 'c { print; exit } $0 == "--config" { c = 1 }'
+}
+kanshi_loading() {   # <pid>
+  _kl=$_rt/kanshi.$1.loaded
+  _kc=$(kanshi_config_of "$1")
+  if [ -n "$_kc" ] && cp "$_kc" "$_kl.$$" 2>/dev/null; then
+    for _ko in "$_rt"/kanshi.*.loaded; do
+      [ "$_ko" = "$_kl" ] || rm -f "$_ko"
+    done
+    mv -f "$_kl.$$" "$_kl"
+  else
+    rm -f "$_kl" "$_kl.$$"
+  fi
 }
 
 # A reset can land slightly AFTER the event we reacted to. Wayfire's
@@ -318,7 +348,8 @@ cleanup() {
   # Dropping the token stands down any settle still sleeping; it is detached,
   # so there is nothing of ours left to kill.
   rm -f "$fifo" "$settle_token" "$kanshi_pidf" "$unmapped_token" \
-    "$panels_f" "$relayout_due" "$desk_f" "$wake_fifo" "$settle_run" "$kernel_f"
+    "$panels_f" "$relayout_due" "$desk_f" "$wake_fifo" "$settle_run" \
+    "$kernel_f" "$config_due" "$settle_run.desk"
   exit 0
 }
 trap '' HUP
@@ -382,6 +413,7 @@ start_kanshi() {
     sleep 0.25 9>&-
     if pid_alive "$kanshi_pid"; then
       printf '%s' "$kanshi_pid" >"$kanshi_pidf"
+      kanshi_loading "$kanshi_pid"
       return 0                       # came up and stayed up -> done immediately
     fi
     wait "$kanshi_pid" 2>/dev/null || true   # reap the crashed attempt, retry
@@ -435,17 +467,67 @@ log_mark() { wc -c 2>/dev/null < "$watch_log" || echo 0; }
 await_kanshi() {   # <log offset before the reload>
   [ /proc/self/fd/1 -ef "$watch_log" ] 2>/dev/null || return 0
   _aw=0
-  while [ "$_aw" -lt "${HWDP_APPLY_TICKS:-50}" ]; do   # 0.1s each: 5s
+  while [ "$_aw" -lt "${HWDP_APPLY_TICKS:-250}" ]; do   # 0.02s each: 5s
     if tail -c +"$(($1 + 1))" "$watch_log" 2>/dev/null \
         | grep -q -E "$KANSHI_VERDICT"
     then
       return 0
     fi
-    sleep 0.1 9>&-
+    sleep 0.02 9>&-
     _aw=$((_aw + 1))
   done
   wlog "kanshi said nothing about the reload; firing the changed hooks" \
     "anyway"
+}
+
+# kanshi_applied <log offset>: the name of the profile kanshi has applied,
+# when (all of it) its LAST verdict since the offset is an apply; the
+# profile, as kanshi loaded it, sets the outputs exactly as the first
+# profile of the config it reads now does (the one kanshi selects: `hwdp
+# layout` puts the attached set's first); and that config is the one this
+# supervisor's output carries the verdicts of. Compared by the outputs, not
+# by name: on an undock kanshi applies `hwdp-builtin-alone` from the docked
+# file, and the regenerated one selects the same panel as `autoscale`.
+# Else 1, and the settle waits for its own reload as before. The CALLER
+# asks whether its output is the log: inside $(...) this function's is not.
+kanshi_applied() {
+  _kv=$(tail -c +"$(($1 + 1))" "$watch_log" 2>/dev/null \
+    | grep -E "$KANSHI_VERDICT" | tail -n 1)
+  case $_kv in "configuration for profile '"*"' applied") ;;
+    *) return 1 ;; esac
+  _kv=${_kv#"configuration for profile '"}; _kv=${_kv%"' applied"}
+  _kp=$(session_kanshi_pids | head -n 1)
+  [ -n "$_kp" ] && [ -r "$_rt/kanshi.$_kp.loaded" ] || return 1
+  _kc=$(kanshi_config_of "$_kp")
+  _ka=$(profile_outputs "$_rt/kanshi.$_kp.loaded" "$_kv")
+  [ -n "$_ka" ] && [ "$_ka" = "$(profile_outputs "$_kc" "")" ] || return 1
+  printf '%s\n' "$_kv"
+}
+# profile_outputs <config> <profile name, or empty for the first>: its
+# output lines, one per output, each `"name" mode transform position scale
+# state`, sorted. An absent transform reads as normal and an absent state
+# as enabled, so two spellings of one layout compare equal.
+profile_outputs() {
+  awk -v want="$2" '
+    $1 == "profile" { n++; nm = $2; sub(/[ \t]*\{.*/, "", nm)
+      inb = (want == "" ? n == 1 : nm == want); next }
+    inb && $1 == "}" { inb = 0; next }
+    inb && $1 == "output" {
+      l = $0; sub(/^[ \t]*output[ \t]+/, "", l)
+      if (l ~ /^"/) { o = substr(l, 1, index(substr(l, 2), "\"") + 1)
+        l = substr(l, length(o) + 1) }
+      else { o = l; sub(/[ \t].*/, "", o); l = substr(l, length(o) + 1) }
+      md = "-"; tr = "normal"; ps = "-"; sc = "-"; st = "enable"
+      k = split(l, w, /[ \t]+/)
+      for (i = 1; i <= k; i++) {
+        if (w[i] == "mode") md = w[++i]
+        else if (w[i] == "transform") tr = w[++i]
+        else if (w[i] == "position") ps = w[++i]
+        else if (w[i] == "scale") sc = w[++i]
+        else if (w[i] == "enable" || w[i] == "disable") st = w[i]
+      }
+      print o, md, tr, ps, sc, st
+    }' "$1" 2>/dev/null | sort
 }
 
 # React to the layout coming up via the `pre`/`changed` hooks. The pre pass runs
@@ -469,8 +551,9 @@ panel_desc() {
 # The startup pass names none, because the file is this supervisor's own
 # and does not exist yet: a desk from another session, followed, would move
 # a person somewhere unasked.
-changed_pass() {
-  _dnow=$(desk_id 2>/dev/null) || _dnow=
+changed_pass() {   # [desk, when already known]
+  if [ "$#" -gt 0 ]; then _dnow=$1
+  else _dnow=$(desk_id 2>/dev/null) || _dnow=; fi
   HWDP_PREVIOUS_DESK=$(cat "$desk_f" 2>/dev/null) || HWDP_PREVIOUS_DESK=
   HWDP_DESK_NOW=$_dnow
   export HWDP_PREVIOUS_DESK HWDP_DESK_NOW
@@ -566,7 +649,9 @@ schedule_settle() {   # [relayout]
   settle_gen=$((settle_gen + 1))
   printf '%s' "$settle_gen" >"$settle_token"
   _g=$settle_gen
-  [ -n "${1:-}" ] && : >"$relayout_due"
+  # The log as it stood when the change was first reported: kanshi's
+  # verdicts after it are about this change (kanshi_applied).
+  [ -n "${1:-}" ] && [ ! -e "$relayout_due" ] && log_mark >"$relayout_due"
   _re=; [ -e "$relayout_due" ] && _re=1
   wlog "settle $_g scheduled (${_re:+re-generate, }reload, hooks)"
   _ts=$(now_ms)
@@ -583,20 +668,46 @@ schedule_settle() {   # [relayout]
       settle_current "$_g" || exit 0
       # Taken as it runs, AFTER the lock: a settle that stood down above
       # leaves a re-generation it owed for the newer one.
-      _re=; rm "$relayout_due" 2>/dev/null && _re=1
+      _re=; _since=$(cat "$relayout_due" 2>/dev/null) \
+        && rm -f "$relayout_due" && _re=1
+      _cfgev=; rm "$config_due" 2>/dev/null && _cfgev=1
       wlog "settle $_g runs (${_re:+re-generate, }reload, hooks)"
       # Regenerate BEFORE the hooks and the HUP: a hook asking `hwdp geometry`
       # or reading the runtime config must see the new layout, and kanshi must
-      # reload a file that already describes the new set.
-      [ -n "$_re" ] && "$HWDP_LIBEXEC/cmd/layout" >/dev/null 2>&1
+      # reload a file that already describes the new set. The desk the
+      # hooks are told is worked out meanwhile (~50ms of probing).
+      if [ -n "$_re" ]; then
+        desk_id >"$settle_run.desk" 2>/dev/null &
+        _dj=$!
+        "$HWDP_LIBEXEC/cmd/layout" >/dev/null 2>&1
+        wait "$_dj" || :
+      fi
       # The file is current now whoever stands down: a newer settle reloads
       # it, and the hooks are its to fire, for the set it was scheduled for.
       settle_current "$_g" || exit 0
+      set --
+      [ -n "$_re" ] && set -- "$(cat "$settle_run.desk" 2>/dev/null)"
       _m=$(log_mark)
-      hup_kanshi
-      await_kanshi "$_m"
-      settle_current "$_g" || exit 0
-      changed_pass
+      # KANSHI MAY HAVE GOT THERE FIRST: the runtime config carries every
+      # desk, so on a dock or an undock kanshi applies the new set's profile
+      # by itself, often before this settle runs. When what it applied is
+      # what the new file selects, the layout is final and the hooks need
+      # not wait for the reload (~0.3s and more at a dock), which still
+      # happens, beside them, so kanshi's config never drifts from the file.
+      if [ -n "$_re" ] && [ -z "$_cfgev" ] \
+          && [ /proc/self/fd/1 -ef "$watch_log" ] 2>/dev/null \
+          && _ap=$(kanshi_applied "$_since"); then
+        wlog "settle $_g: kanshi has already applied '$_ap', what the new" \
+          "layout selects; the hooks run now, beside the reload"
+        hup_kanshi
+        changed_pass "$@"
+        await_kanshi "$_m"
+      else
+        hup_kanshi
+        await_kanshi "$_m"
+        settle_current "$_g" || exit 0
+        changed_pass "$@"
+      fi
       precut_soon ) 7<&- 9>&- & )
 }
 
@@ -819,7 +930,7 @@ while true; do
           "the layout"
         schedule_settle relayout
         schedule_unmapped ;;
-      *) schedule_settle ;;
+      *) : >"$config_due"; schedule_settle ;;
     esac
   done
 
