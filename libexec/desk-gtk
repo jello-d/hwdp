@@ -53,16 +53,29 @@ desk as data, the words both views say and every call out to hwdp live in
 lib/hwdp_desk, shared with the terminal tool, so the two cannot disagree
 about what a desk is or how it is saved.
 """
-import hashlib
-import itertools
-import json
-import os
-import queue
-import re
-import shutil
 import sys
-import threading
-import time
+
+# THE WINDOW'S app_id IS A PUBLISHED CONTRACT: an integrator's window rule
+# (sticky, always on top) matches on it, and the title is no key, since it
+# names the desk. Changing it silently breaks every such rule, so it does
+# not change; `hwdp gdesk --app-id` prints it for a rule to be made from.
+APP_ID = "io.github.jello_d.hwdp.gdesk"
+# ANSWERED BEFORE ANY OTHER IMPORT: tackup's display hook asks on every
+# desk change, and importing GTK and libadwaita first cost ~100ms of a
+# ~107ms answer (dragonfly, 2026-12-11), on a dock's critical path.
+if __name__ == "__main__" and sys.argv[1:] == ["--app-id"]:
+    print(APP_ID)
+    sys.exit(0)
+
+import hashlib  # noqa: E402
+import itertools  # noqa: E402
+import json  # noqa: E402
+import os  # noqa: E402
+import queue  # noqa: E402
+import re  # noqa: E402
+import shutil  # noqa: E402
+import threading  # noqa: E402
+import time  # noqa: E402
 
 sys.dont_write_bytecode = True
 sys.path.insert(0, os.environ.get("HWDP_LIB") or os.path.join(
@@ -91,11 +104,6 @@ try:
 except ImportError:
     cairo = None
 
-# THE WINDOW'S app_id IS A PUBLISHED CONTRACT: an integrator's window rule
-# (sticky, always on top) matches on it, and the title is no key, since it
-# names the desk. Changing it silently breaks every such rule, so it does
-# not change; `hwdp gdesk --app-id` prints it for a rule to be made from.
-APP_ID = "io.github.jello_d.hwdp.gdesk"
 TABS = ("physical", "surfaces", "virtual", "review")    # app.tab's order
 MARGIN = 32         # widget pixels around a drawing
 TRAY = 56           # the strip under it for the monitors switched off
