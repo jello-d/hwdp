@@ -231,8 +231,11 @@ class Hwdp:
         slicer = self.slicer()
         if not slicer:
             return {}, "wallpaper-slicer is not installed"
+        # PNG: the window draws slices with cairo, which reads only PNG
+        # (the session's slices are PPM, for the compositor's decode).
         env = dict(os.environ, HWDP_LIB=self.lib,
-                   WALLPAPER_SLICER_LAYOUT=layout)
+                   WALLPAPER_SLICER_LAYOUT=layout,
+                   WALLPAPER_SLICER_FORMAT="png")
         try:
             p = subprocess.run([slicer, "-M", cut, "-d",
                                 self.wallpaper_dir(), "-o", outdir],

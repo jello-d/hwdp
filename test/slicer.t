@@ -475,6 +475,22 @@ EOF
   [ "$_rc" = 3 ] || fail "-c answered from the memo with a slice gone"
   mapcut >/dev/null || fail "map mode failed re-cutting a deleted slice"
   _m=$(mapcut -c) || fail "-c after the re-cut"
+  # THE FORMAT: map mode cuts binary PPM (P6) unless told png (the window,
+  # which draws with cairo); asking the other format is a different cut,
+  # never the old files answered as the new.
+  _sl=$(awk '!/^#/ && $4 ~ /^\// { print $4; exit }' "$_m")
+  case $_sl in *.ppm) ;; *) fail "a map-mode slice is not .ppm: $_sl" ;; esac
+  [ "$(head -c 2 "$_sl")" = P6 ] || fail "a map-mode slice is not binary P6"
+  _rc=0; WALLPAPER_SLICER_FORMAT=png mapcut -c >/dev/null || _rc=$?
+  [ "$_rc" = 3 ] || fail "-c answered a png question with the ppm cut"
+  _mp=$(WALLPAPER_SLICER_FORMAT=png mapcut) || fail "a png map cut failed"
+  _sp=$(awk '!/^#/ && $4 ~ /^\// { print $4; exit }' "$_mp")
+  case $_sp in *.png) ;; *) fail "WALLPAPER_SLICER_FORMAT=png gave $_sp" ;;
+  esac
+  [ "$(head -c 4 "$_sp" | tail -c 3)" = PNG ] || fail "the png slice is not PNG"
+  _rc=0; WALLPAPER_SLICER_FORMAT=gif mapcut >/dev/null 2>&1 || _rc=$?
+  [ "$_rc" = 2 ] || fail "an unknown format was not refused: rc $_rc"
+  [ "$(mapcut -c)" = "$_m" ] || fail "the ppm cut was lost to the png one"
   # A cut unused for 30 days goes; a used one and anything not ours stay.
   mkdir -p "$T/mout/img-1-2" "$T/mout/keep-me"
   touch -d '40 days ago' "$T/mout/img-1-2" "$T/mout/keep-me"

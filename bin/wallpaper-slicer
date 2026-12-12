@@ -29,7 +29,7 @@
 # image or move a panel and it recuts; otherwise it reuses crops instantly.
 #
 # Output: one line per output on stdout, TAB-separated:
-#     NAME<TAB>/abs/path/to/NAME.png
+#     NAME<TAB>/abs/path/to/NAME.png       (NAME.ppm in map mode, below)
 # Callers format this however they need (e.g. swaylock's `-i NAME:PATH`).
 #
 # Exit status:
@@ -46,12 +46,18 @@
 #   -M  MAP MODE: cut every image of a wallpaper map (`X Y FILE`, FILE
 #       relative to DIR, # comments) for every output, in parallel, from ONE
 #       reading of the layout, and print the path of a manifest that says,
-#       one line per cell and output, `X Y OUTPUT /abs/slice.png`. One output
+#       one line per cell and output, `X Y OUTPUT /abs/slice.ppm`. One output
 #       is enough here (a laptop alone is cut the same way as a desk). A cell
 #       whose image cannot be cut gets its plain `X Y FILE` line instead, the
 #       caller's own fallback. The manifest is NAMED BY ITS CONTENT
-#       (slices-<hash>.map), the previous one removed, because a consumer that
-#       reloads on a path change must see a new path for new slices.
+#       (slices-<hash>.map), because a consumer that reloads on a path change
+#       must see a new path for new slices; one unused for 30 days goes.
+#       ITS SLICES ARE BINARY PPM (P6) unless WALLPAPER_SLICER_FORMAT=png:
+#       the compositor decodes a 2160x3840 PNG slice in ~130ms and the same
+#       PPM in ~7ms (wayfire-mods, measured 2026-12-11), and a dock decodes
+#       a dozen. Bigger on disk, which the 30-day prune bounds. The single-
+#       image mode stays PNG: the lock and the greeter read it, and neither
+#       has been run against a PPM.
 #   -d  the images' directory for -M   (default ~/Pictures/wallpaper)
 #   -c  with -M, CUT NOTHING: exit 0 and print the manifest path when every
 #       slice is already cached for the layout as it is, else exit 3. How a
@@ -61,9 +67,10 @@
 #       the live layout: how a desk being edited (`hwdp gdesk`, unsaved, or
 #       not even attached) is previewed by the same cut the session gets
 #       WALLPAPER_SLICER_TOOL pins the backend (magick|convert|vips)
+#       WALLPAPER_SLICER_FORMAT png|ppm (default png; ppm with -M)
 #
 # Callers slicing DIFFERENT sources must pass distinct -o dirs; slices are named
-# NAME.png and would otherwise clobber each other (and thrash the cache).
+# NAME.<format> and would otherwise clobber each other (and thrash the cache).
 
 # POSIX sh under `set -eu`, per the house rule. It was bash only by accident of
 # where it was written: the bashisms were `local`, `<<<` and `read < <(...)`,
@@ -110,6 +117,14 @@ shift $((OPTIND - 1))
 case "$mode" in
   fill|fit) ;;
   *) log "mode must be 'fill' or 'fit' (got '$mode')"; exit 2 ;;
+esac
+# PPM for map mode (the compositor's wallpaper decodes it ~20x faster than
+# PNG), PNG otherwise (the lock and the greeter); see -M in the header.
+if [ -n "$map" ]; then fmt=${WALLPAPER_SLICER_FORMAT:-ppm}
+else fmt=${WALLPAPER_SLICER_FORMAT:-png}; fi
+case "$fmt" in
+  png|ppm) ;;
+  *) log "WALLPAPER_SLICER_FORMAT must be png or ppm (got '$fmt')"; exit 2 ;;
 esac
 
 if [ -n "$map" ]; then
@@ -407,7 +422,8 @@ map_mode() {
   # can change without its path changing: the layout, the mode, the padding,
   # the tool, and each image's name, mtime and size. It answers only while
   # the manifest and every slice it names are still there.
-  _memo=$outdir/memo-$({ printf '%s\n' "$_geom" "$mode" "$bg" "$img_tool"
+  _memo=$outdir/memo-$({ printf '%s\n' "$_geom" "$mode" "$bg" "$img_tool" \
+      "$fmt"
       printf '%s\n' "$_res" | cut -f3 | sort -u | while IFS= read -r _f; do
         printf '%s %s\n' "$_f" \
           "$(stat -c '%Y %s' "$imgdir/$_f" 2>/dev/null || echo none)"
@@ -419,10 +435,11 @@ map_mode() {
   # `mapping` file beside its slices, or leaves none when it could not cut.
   # shellcheck disable=SC2016  # the inner sh expands these, from its env
   printf '%s\n' "$_res" | cut -f3,4 | sort -u | tr '\t' '\n' \
-    | GEOM="$_anon" CHECK="$cached_only" SELF="$0" MODE="$mode" \
+    | GEOM="$_anon" CHECK="$cached_only" SELF="$0" MODE="$mode" FMT="$fmt" \
       DIR="$imgdir" xargs -d '\n' -n 2 -P "${WALLPAPER_SLICER_JOBS:-4}" \
       sh -c 'mkdir -p "$2" && rm -f "$2/mapping"
         if WALLPAPER_SLICER_GEOM=$GEOM WALLPAPER_SLICER_MIN=1 \
+            WALLPAPER_SLICER_FORMAT=$FMT \
             WALLPAPER_SLICER_CHECK=$CHECK "$SELF" -m "$MODE" -o "$2" \
             "$DIR/$1" > "$2/mapping.new" 2>/dev/null; then
           mv "$2/mapping.new" "$2/mapping"
@@ -566,7 +583,7 @@ src_stat=$(stat -c '%Y:%s' "$src") \
   || { log "cannot stat source: '$src'"; exit 1; }
 # $bg is in here because `fit` PAINTS it: change the padding colour and
 # the slices must be recut, or the cache serves the old one forever.
-fp_input="$src|$src_stat|$mode|$bg|$img_tool"
+fp_input="$src|$src_stat|$mode|$bg|$img_tool|$fmt"
 fp_input="$fp_input|$cover_w|$cover_h|$cover_x|$cover_y|$geom"
 fp=$(printf '%s' "$fp_input" | cksum | awk '{print $1}')
 fp_file="$outdir/fingerprint"
@@ -576,7 +593,7 @@ if [ -r "$fp_file" ] && [ "$(cat "$fp_file" 2>/dev/null)" = "$fp" ]; then
   cache_valid=1
   while read -r name x y lw lh pw ph; do
     [ -z "$name" ] && continue
-    [ -f "$outdir/$name.png" ] || cache_valid=0
+    [ -f "$outdir/$name.$fmt" ] || cache_valid=0
   done <<EOF
 $geom
 EOF
@@ -594,7 +611,7 @@ fi
 # rm-stale's daily cache sweep and force a needless recut on the next lock.
 while read -r name x y lw lh pw ph; do
   [ -n "$name" ] || continue
-  dst="$outdir/$name.png"
+  dst="$outdir/$name.$fmt"
   if [ "$cache_valid" -eq 0 ]; then
     make_slice "$src" "$dst" \
       "$cover_x" "$cover_y" "$cover_w" "$cover_h" \
