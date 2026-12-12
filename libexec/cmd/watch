@@ -89,6 +89,15 @@ relayout_due="$_rt/watch.$$.relayout"
 # a freed profile name, the use-after-free met on 2026-11-19) and every hook
 # ran twice, at once (dragonfly, 2026-12-11 18:03).
 settle_run="$_rt/watch.$$.settling"
+# When the kernel last sent a DRM event, in ms, written by the poller. A
+# settle that owes a re-generation waits while it is recent: a dock's second
+# screen read as connected 0.3s after the first, on a `change` event of its
+# own, by which time the first one's settle had run for the half-arrived desk
+# (dragonfly, 2026-12-11 18:03). Bounded by HWDP_SETTLE_MAX_MS from when the
+# settle was scheduled, so a link that keeps flapping cannot hold the layout
+# off for ever.
+kernel_f="$_rt/watch.$$.kernel"
+: "${HWDP_SETTLE_MAX_MS:=3000}"
 settle_gen=0
 
 # The kanshi this supervisor runs (or adopted), for the poller below, which is
@@ -309,7 +318,7 @@ cleanup() {
   # Dropping the token stands down any settle still sleeping; it is detached,
   # so there is nothing of ours left to kill.
   rm -f "$fifo" "$settle_token" "$kanshi_pidf" "$unmapped_token" \
-    "$panels_f" "$relayout_due" "$desk_f" "$wake_fifo" "$settle_run"
+    "$panels_f" "$relayout_due" "$desk_f" "$wake_fifo" "$settle_run" "$kernel_f"
   exit 0
 }
 trap '' HUP
@@ -559,11 +568,13 @@ schedule_settle() {   # [relayout]
   [ -n "${1:-}" ] && : >"$relayout_due"
   _re=; [ -e "$relayout_due" ] && _re=1
   wlog "settle $_g scheduled (${_re:+re-generate, }reload, hooks)"
+  _ts=$(now_ms)
   # fd 9 CLOSED, like the unmapped timer: a settle still running when the
   # supervisor exits held the lock through its hooks, and a supervisor
   # started then only nudged (settle.t, 2026-11-15).
   ( ( sleep "${HWDP_SETTLE_S:-0.3}"   # a test widens the window
       settle_current "$_g" || exit 0
+      settle_hold "$_g" "$_ts" || exit 0
       # Wait for any settle still running, then ask again: a newer one may
       # have been scheduled meanwhile, and it will do everything this would.
       exec 8>"$settle_run"
@@ -587,17 +598,24 @@ schedule_settle() {   # [relayout]
       changed_pass ) 7<&- 9>&- & )
 }
 
-# extend_settle: the kernel is still announcing; push back a settle that is
-# pending AND owes a re-generation (one already running has taken it, and a
-# config-only one has no desk to wait for), within HWDP_SETTLE_MAX_MS of the
-# burst's first report.
-burst_ms=0
-extend_settle() {
-  [ -e "$relayout_due" ] || return 0
-  [ $(( $(now_ms) - burst_ms )) -lt "$HWDP_SETTLE_MAX_MS" ] || return 0
-  wlog "the kernel is still announcing panels; waiting on"
-  schedule_settle relayout
+# settle_hold <gen> <scheduled ms>: while the settle owes a re-generation
+# and the kernel sent a DRM event within the settle window, wait, up to
+# HWDP_SETTLE_MAX_MS from when it was scheduled. 1 when superseded.
+settle_hold() {
+  _said=
+  while [ -e "$relayout_due" ]; do
+    _k=$(cat "$kernel_f" 2>/dev/null) || _k=0
+    _n=$(now_ms)
+    [ $((_n - _k)) -lt "$settle_ms" ] \
+      && [ $((_n - $2)) -lt "$HWDP_SETTLE_MAX_MS" ] || return 0
+    [ -n "$_said" ] \
+      || wlog "settle $1 waits: the kernel is still announcing panels"
+    _said=1
+    sleep 0.05
+    settle_current "$1" || return 1
+  done
 }
+settle_ms=$(awk -v s="${HWDP_SETTLE_S:-0.3}" 'BEGIN { printf "%d", s * 1000 }')
 now_ms() {
   _nt=$(date +%s%N)
   case $_nt in *[!0-9]*) echo $(( $(date +%s) * 1000 )) ;;
@@ -663,15 +681,6 @@ cancel_settle() {
 : "${HWDP_UDEVADM=udevadm}"
 HOTPLUG_MARK=__hwdp_hotplug__
 KANSHI_MARK=__hwdp_kanshi_gone__
-# A kernel DRM event that changed no panel: the kernel is still announcing.
-# A dock's second screen read as connected 0.3s after the first one, on a
-# `change` event of its own, by which time the first one's settle had run
-# for the half-arrived desk (dragonfly, 2026-12-11 18:03). So each such
-# event pushes a pending re-generating settle back, from when the burst
-# began up to HWDP_SETTLE_MAX_MS, so a link that keeps flapping cannot
-# hold the layout off for ever.
-ACTIVITY_MARK=__hwdp_kernel_busy__
-: "${HWDP_SETTLE_MAX_MS:=3000}"
 
 hotplug_poll() {   # <inotify pid>: mark a SET change, or a kanshi death
   _watch_pid=$1
@@ -686,11 +695,18 @@ hotplug_poll() {   # <inotify pid>: mark a SET change, or a kanshi death
       _kdead=$_k
       printf '%s\n' "$KANSHI_MARK"
     fi
+    # A kernel event is noted for the settle (see kernel_f), and needs no
+    # probe when the connector files it would read have not changed. A probe
+    # is ~60ms and a dock ~16 events: probing each queued them for 1.4s
+    # (dragonfly, 19:11). A tick always probes, so nothing is lost for good.
+    _sig=$(drm_sig)
+    case ${_w:-} in "KERNEL["*)
+      now_ms >"$kernel_f"
+      [ "$_sig" = "${_psig:-}" ] && continue ;;
+    esac
+    _psig=$_sig
     _now=$(panel_fingerprint)
-    if [ "$_now" = "$_prev" ]; then
-      case ${_w:-} in "KERNEL["*) printf '%s\n' "$ACTIVITY_MARK" ;; esac
-      continue
-    fi
+    [ "$_now" = "$_prev" ] && continue
     _prev=$_now
     printf '%s\n' "$_now" >"$panels_f"
     _nowd=$(panel_desc)
@@ -721,6 +737,13 @@ wake_start() {
   exec 6<"$wake_fifo"
 }
 wake_read() { IFS= read -r _w <&6; }
+# drm_sig: every connector's status, EDID and modes in one checksum, the
+# files the DRM panels provider reads; a few ms where a probe is ~60.
+drm_sig() {
+  cat "${HWDP_DRM:-/sys/class/drm}"/*/status \
+    "${HWDP_DRM:-/sys/class/drm}"/*/edid \
+    "${HWDP_DRM:-/sys/class/drm}"/*/modes 2>/dev/null | cksum
+}
 wake_sleep() { _w=; sleep "$HWDP_HOTPLUG_POLL"; }
 wake_stop() {
   [ -n "${_upid:-}" ] && kill "$_upid" 2>/dev/null
@@ -789,11 +812,9 @@ while true; do
     # config change needs no regeneration and does not pay for one.
     case $_ev in
       "$KANSHI_MARK") ;;   # restarted just above; not a display change
-      "$ACTIVITY_MARK") extend_settle ;;
       "$HOTPLUG_MARK"*)
         wlog "display set changed (${_ev#"$HOTPLUG_MARK" }), re-generating" \
           "the layout"
-        [ -e "$relayout_due" ] || burst_ms=$(now_ms)
         schedule_settle relayout
         schedule_unmapped ;;
       *) schedule_settle ;;

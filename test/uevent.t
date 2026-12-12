@@ -84,6 +84,13 @@ panel() {   # <name> <edid-seed> <mode>
 }
 panel DP-1 edid-one 1920x1080
 : > "$T/wayfire.ini"
+# A panel probe costs what it does on real hardware (~60ms, dragonfly), or
+# the fake tree's cheap probe hides a supervisor that probes every event.
+mkdir -p "$T/providers/panels"
+printf '#!/bin/sh\necho >> "%s"\nsleep 0.06\nexec "%s" "$@"\n' \
+  "$T/probes" "$HERE/libexec/providers/panels/10-drm-sysfs" \
+  > "$T/providers/panels/05-real-cost"
+chmod +x "$T/providers/panels/05-real-cost"
 
 start() {   # <udevadm>: a supervisor whose poll is a minute
   XDG_RUNTIME_DIR="$T/run" WAYLAND_DISPLAY=wayland-test DISPLAY= \
@@ -91,7 +98,7 @@ start() {   # <udevadm>: a supervisor whose poll is a minute
     KANSHI_PROFILES="$T/profiles" KANSHI_STICKY="$T/sticky" \
     KANSHI_OUT="$T/kanshi.conf" \
     HWDP_DRM="$T/drm" \
-    HWDP_PROVIDER_ROOT="$T/no-providers" \
+    HWDP_PROVIDER_ROOT="$T/providers" \
     HWDP_MACHINE_PROVIDERS="$T/no-providers" \
     HWDP_HOOK_ROOT="$T/hooks" HWDP_MACHINE_HOOKS="$T/no-machine-hooks" \
     WAYFIRE_CONFIG_FILE="$T/wayfire.ini" HWDP_WATCH_DAEMONIZED=1 \
@@ -179,14 +186,39 @@ sleep 2
 grep -q 2560 "$T/kanshi.conf" && grep -q 3840 "$T/kanshi.conf" \
   || fail "the one pass was not for the whole desk: $(cat "$T/kanshi.conf")"
 
+# --- a queued burst drains at once, not one probe per event ------------------
+# Each kernel event used to cost a full panel probe (~60ms), so a dock's
+# burst queued for over a second and every late one pushed the settle back
+# again (dragonfly 19:11). Forty events written at once: an event whose
+# connector files did not change needs no probe. Counted, not timed: the
+# probe count is what the pre-check saves, and it does not depend on load.
+rm -rf "$T/drm/card0-DP-3"; uev 4.9 remove DP-3
+sleep 1.5
+_before=$(_runs)
+panel DP-3 edid-three 2560x1440
+_burst=$(uev 7.0 add DP-3; _n=0; while [ "$_n" -lt 40 ]; do
+  echo "KERNEL[7.$_n] change /devices/x/drm/card0 (drm)"; _n=$((_n + 1)); done)
+_p0=$(wc -l < "$T/probes")
+printf '%s\n' "$_burst" >> "$T/uevents"
+_wait_runs $((_before + 1)) 10 || fail "a queued burst fired no pass"
+sleep 1
+_probes=$(( $(wc -l < "$T/probes") - _p0 ))
+# The plug's own probe, the re-generation's and the hooks' are a handful;
+# probing every event is forty more.
+[ "$_probes" -lt 18 ] || fail "a burst of 40 kernel events cost $_probes" \
+  "panel probes; each event was probed"
+
 # --- and only within HWDP_SETTLE_MAX_MS (1s here) ----------------------------
 # A link that never stops chattering must not hold the layout off for ever.
-_before=$(_runs)
+# Asserted on the supervisor's own word, not the hook count, which a late
+# hook from the case before can move.
+_l0=$(grep -c ' runs (' "$T/mgr.log")
 rm -rf "$T/drm/card0-DP-3"; uev 5.0 remove DP-3
 _n=0
 while [ "$_n" -lt 12 ]; do sleep 0.2; uev "5.$_n" change; _n=$((_n + 1)); done
-[ "$(_runs)" -ge $((_before + 1)) ] \
-  || fail "2.4s of kernel chatter held the settle past its 1s bound"
+[ "$(grep -c ' runs (' "$T/mgr.log")" -gt "$_l0" ] \
+  || fail "2.4s of kernel chatter held the settle past its 1s bound:" \
+    "$(tail -5 "$T/mgr.log")"
 rm -rf "$T/drm/card0-DP-2"; uev 6.0 remove DP-2
 sleep 1.5
 
