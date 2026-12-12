@@ -441,8 +441,9 @@ EOF
   [ "$_rc" = 3 ] && [ "$(_crops)" -eq 0 ] \
     || fail "-c on a moved layout: rc $_rc, $(_crops) crops (want 3, 0)"
   _m2=$(mapcut) || fail "map mode failed on the moved layout"
-  [ "$_m2" != "$_m" ] && [ ! -e "$_m" ] && [ -s "$_m2" ] \
-    || fail "new slices must be a new manifest, the old gone: $_m -> $_m2"
+  [ "$_m2" != "$_m" ] && [ -s "$_m" ] && [ -s "$_m2" ] \
+    || fail "new slices must be a new manifest, the old one KEPT (another" \
+      "desk's memo names it): $_m -> $_m2"
   # And BACK: the first layout's cut is still there. A desk change and its
   # reverse (dock, undock) must each find their own cut, not re-cut the
   # images the two maps share (they did, every time: dragonfly 2026-12-11).
@@ -453,6 +454,27 @@ EOF
   [ "$_rc" = 0 ] && [ "$_mb" = "$_m" ] && [ "$(_crops)" -eq 0 ] \
     || fail "back on the first layout, -c must find its cut: rc $_rc," \
       "$(_crops) crops, '$_mb' (want '$_m')"
+  # THE MEMO answers -c without asking each image's cut: with one cut's
+  # fingerprint gone, -c still answers from it, and a full run (no memo
+  # read) re-cuts that image. Then each way the memo must refuse:
+  _fp=$(ls "$T"/mout/img-*/fingerprint | head -1)
+  mv "$_fp" "$_fp.away"
+  [ "$(mapcut -c)" = "$_m" ] || fail "-c did not answer from the memo"
+  mv "$_fp.away" "$_fp"
+  # an image edited in place (same path, new mtime and size)
+  cp "$T/walls/gray.png" "$T/gray.keep"
+  "$_img" -size 2000x1000 xc:gray40 "$T/walls/gray.png"
+  _rc=0; mapcut -c >/dev/null || _rc=$?
+  [ "$_rc" = 3 ] || fail "-c answered from the memo for an edited image"
+  cp "$T/gray.keep" "$T/walls/gray.png"; touch -d '@0' "$T/walls/gray.png"
+  mapcut >/dev/null || fail "map mode failed re-cutting the restored image"
+  # a slice the memo names, deleted
+  _sl=$(awk '!/^#/ && $4 ~ /^\// { print $4; exit }' "$(mapcut -c)")
+  rm -f "$_sl"
+  _rc=0; mapcut -c >/dev/null || _rc=$?
+  [ "$_rc" = 3 ] || fail "-c answered from the memo with a slice gone"
+  mapcut >/dev/null || fail "map mode failed re-cutting a deleted slice"
+  _m=$(mapcut -c) || fail "-c after the re-cut"
   # A cut unused for 30 days goes; a used one and anything not ours stay.
   mkdir -p "$T/mout/img-1-2" "$T/mout/keep-me"
   touch -d '40 days ago' "$T/mout/img-1-2" "$T/mout/keep-me"
@@ -485,6 +507,25 @@ BB-2 1000 1000 normal 1 400 0 400 400 landscape 300 300
   _px=$("$_img" identify -format '%w' "$(awk '$3 == "AA-1" { print $4; exit }' \
     "$_ml")" 2>/dev/null)
   [ "$_px" = 400 ] || fail "a slice is cut at the layout's size: $_px"
+  # THE SAME DESK DESCRIBED ANOTHER WAY shares the cut: other names (EDID
+  # names, as a pre-cut for a desk not attached has), lines in another
+  # order (probe order is not position order). -c finds it, cuts nothing,
+  # and the manifest names the outputs as THIS caller does.
+  _lay2="Acme_Right 1000 1000 normal 1 400 0 400 400 landscape 300 300
+Acme_Left 1000 1000 normal 1 0 0 400 400 landscape 300 300"
+  : > "$T/crops"
+  _rc=0
+  _m2=$(WALLPAPER_SLICER_LAYOUT=$_lay2 PATH="$T/bin:$PATH" "$WS" -c \
+      -d "$T/walls" -o "$T/lout" -M "$T/walls.map") || _rc=$?
+  [ "$_rc" = 0 ] && [ "$(_crops)" -eq 0 ] \
+    || fail "the same desk named and ordered otherwise was not found cut:" \
+      "rc $_rc, $(_crops) crops"
+  [ "$(awk '!/^#/ { print $3 }' "$_m2" | sort -u | tr '\n' ' ')" \
+      = "Acme_Left Acme_Right " ] \
+    || fail "the manifest must name this caller's outputs: $(cat "$_m2")"
+  [ "$(awk '$3 == "Acme_Left" { print $4; exit }' "$_m2")" \
+      = "$(awk '$3 == "AA-1" { print $4; exit }' "$_ml")" ] \
+    || fail "the left output's slice is not the one cut for AA-1"
   pass "map mode: one layout read, tiled, cached, probed, renamed, one panel"
   pass "map mode cuts for WALLPAPER_SLICER_LAYOUT, never asking the session"
 fi

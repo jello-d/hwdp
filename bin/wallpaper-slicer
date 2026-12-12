@@ -331,7 +331,7 @@ make_slice() {
 # against a layout that is still moving.
 _self=$(readlink -f "$0" 2>/dev/null) || _self=$0
 HWDP_LIB=${HWDP_LIB:-$(dirname "$(dirname "$_self")")/lib}
-read_geometry() {
+read_geometry() {   # [sorted]
   if [ -n "${WALLPAPER_SLICER_LAYOUT:-}" ]; then
     # Blank lines dropped: a trailing newline (which `$(hwdp geometry)`
     # never has) read as a panel of 0mm, and everything fell back to
@@ -341,6 +341,11 @@ read_geometry() {
     _g=$(hwdp geometry 2>/dev/null) || return 0
   fi
   [ -n "$_g" ] || return 0
+  # SORTED by position, for map mode: the live order is probe order, a
+  # layout handed in has its own, and the physical re-pack walks out from
+  # the first line, so the same desk must reach it in the same order
+  # whichever way it was described.
+  [ "${1:-}" = sorted ] && _g=$(printf '%s\n' "$_g" | sort -k6,6n -k7,7n)
   # A panel with no size: logical space for all, since the two cannot mix.
   if printf '%s\n' "$_g" | awk '$11 + 0 <= 0 || $12 + 0 <= 0 { b = 1 }
                                END { exit !b }'; then
@@ -370,8 +375,13 @@ read_geometry() {
 # reading of the layout. See -M in the header.
 map_mode() {
   [ -r "$map" ] || { log "map not readable: '$map'"; return 1; }
-  _geom=$(read_geometry)
+  _geom=$(read_geometry sorted)
   [ -n "$_geom" ] || { log "no outputs to cut for"; return 1; }
+  # The cuts see the outputs ANONYMOUSLY (o1, o2, ... in that order), so a
+  # desk described by connector (the session) and by EDID name (a pre-cut
+  # for a desk not attached) shares its cuts; the manifest puts the real
+  # names back.
+  _anon=$(printf '%s\n' "$_geom" | awk '{ $1 = "o" NR; print }')
   mkdir -p "$outdir" || return 1
   _tab=$(printf '\t')
   # A cut's cache dir is keyed by the image AND the layout. It was the
@@ -379,7 +389,7 @@ map_mode() {
   # laptop's and the docked desk's maps share four, measured on dragonfly
   # 2026-12-11) was re-cut at every dock and every undock, each cut
   # throwing the other desk's away: the slices landed 12-15s after a dock.
-  _gk=$(printf '%s' "$_geom" | cksum | cut -d' ' -f1)
+  _gk=$(printf '%s' "$_anon" | cksum | cut -d' ' -f1)
   # One line per cell: X, Y, FILE and the cut's cache dir, TAB-separated.
   _res=$(awk -v d="$outdir" '/^[ \t]*(#|$)/ { next }
     NF >= 3 && $1 ~ /^[0-9]+$/ && $2 ~ /^[0-9]+$/ {
@@ -390,11 +400,26 @@ map_mode() {
           "$(printf '%s' "$_f" | cksum | cut -d' ' -f1)" "$_gk"
       done)
   [ -n "$_res" ] || { log "no cells in '$map'"; return 1; }
+  # THE MEMO: what this exact question was last answered with. -c asked
+  # every image's own cut whether it was current, one script run each, and
+  # that was half of a dock's ~480ms check (dragonfly, 2026-12-11); the other
+  # half is reading the layout. Keyed by everything a cut depends on that
+  # can change without its path changing: the layout, the mode, the padding,
+  # the tool, and each image's name, mtime and size. It answers only while
+  # the manifest and every slice it names are still there.
+  _memo=$outdir/memo-$({ printf '%s\n' "$_geom" "$mode" "$bg" "$img_tool"
+      printf '%s\n' "$_res" | cut -f3 | sort -u | while IFS= read -r _f; do
+        printf '%s %s\n' "$_f" \
+          "$(stat -c '%Y %s' "$imgdir/$_f" 2>/dev/null || echo none)"
+      done; } | cksum | cut -d' ' -f1)
+  if [ "$cached_only" = 1 ] && memo_answers "$_memo"; then
+    return 0
+  fi
   # The cuts, several at once. Each writes its NAME<TAB>PATH lines to a
   # `mapping` file beside its slices, or leaves none when it could not cut.
   # shellcheck disable=SC2016  # the inner sh expands these, from its env
   printf '%s\n' "$_res" | cut -f3,4 | sort -u | tr '\t' '\n' \
-    | GEOM="$_geom" CHECK="$cached_only" SELF="$0" MODE="$mode" \
+    | GEOM="$_anon" CHECK="$cached_only" SELF="$0" MODE="$mode" \
       DIR="$imgdir" xargs -d '\n' -n 2 -P "${WALLPAPER_SLICER_JOBS:-4}" \
       sh -c 'mkdir -p "$2" && rm -f "$2/mapping"
         if WALLPAPER_SLICER_GEOM=$GEOM WALLPAPER_SLICER_MIN=1 \
@@ -409,7 +434,8 @@ map_mode() {
   _man=$(printf '%s\n' "$_res" | while IFS="$_tab" read -r _x _y _f _d; do
       if [ -s "$_d/mapping" ]; then
         while IFS="$_tab" read -r _o _p; do
-          printf '%s %s %s %s\n' "$_x" "$_y" "$_o" "$_p"
+          printf '%s %s %s %s\n' "$_x" "$_y" \
+            "$(real_name "${_o#o}")" "$_p"
         done < "$_d/mapping"
       else
         printf '%s %s %s\n' "$_x" "$_y" "$_f"
@@ -433,18 +459,43 @@ map_mode() {
     printf '%s\n' "$_txt" > "$outdir/$_name.new" \
       && mv "$outdir/$_name.new" "$outdir/$_name"
   fi
-  for _old in "$outdir"/slices-*.map; do
-    if [ -f "$_old" ] && [ "$_old" != "$outdir/$_name" ]; then
-      rm -f "$_old"
-    fi
-  done
+  # Other desks' manifests are KEPT (each desk's memo names its own, and
+  # deleting them made every dock and undock miss); one unused for 30 days
+  # goes with the cuts below.
+  touch "$outdir/$_name" 2>/dev/null || :
   # Cuts per image per layout accumulate as desks come and go: one not
   # used for 30 days goes (each use touches its dir). The pattern is this
   # script's own names only, under its own cache dir.
   find "$outdir" -mindepth 1 -maxdepth 1 -type d -name 'img-*' -mtime +30 \
     -exec rm -rf {} + 2>/dev/null || :
+  find "$outdir" -mindepth 1 -maxdepth 1 -type f \
+    \( -name 'memo-*' -o -name 'slices-*.map' \) -mtime +30 \
+    -exec rm -f {} + 2>/dev/null || :
+  printf '%s\n' "$outdir/$_name" > "$_memo.new" && mv "$_memo.new" "$_memo"
   touch "$outdir" 2>/dev/null || :
   printf '%s\n' "$outdir/$_name"
+}
+
+# real_name <n>: the real name of the n-th output of $_geom.
+real_name() {
+  printf '%s\n' "$_geom" | awk -v n="$1" 'NR == n { print $1; exit }'
+}
+
+# memo_answers <memo>: print the manifest the memo names and answer 0 when it
+# and every slice in it still exist; touch what it uses (the prune ages by
+# mtime, and a memo hit runs no cut that would have touched them).
+memo_answers() {
+  _mp=$(cat "$1" 2>/dev/null) && [ -f "$_mp" ] || return 1
+  # A cell left uncut (its plain line) is a refusal for -c, memo or not.
+  awk '!/^#/ && NF && $4 !~ /^\// { b = 1 } END { exit b }' "$_mp" || return 1
+  _sl=$(awk '!/^#/ && $4 ~ /^\// { print $4 }' "$_mp")
+  [ -n "$_sl" ] || return 1
+  printf '%s\n' "$_sl" | while IFS= read -r _s; do
+    [ -f "$_s" ] || exit 1
+  done || return 1
+  printf '%s\n' "$_sl" | sed 's|/[^/]*$||' | sort -u \
+    | xargs -d '\n' touch "$1" "$_mp" "$outdir" 2>/dev/null || :
+  printf '%s\n' "$_mp"
 }
 
 # ---- main -------------------------------------------------------------------
