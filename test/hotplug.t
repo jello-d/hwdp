@@ -177,6 +177,15 @@ _z=$(ps -eo ppid=,state= 2>/dev/null \
 [ "$_z" -eq 0 ] || fail "supervisor left $_z zombie child(ren)"
 
 kill "$_mgr" 2>/dev/null
+# --- nothing the supervisor runs is missing ----------------------------------
+# A function called where its library is not sourced fails at every pass and
+# the supervisor carries on, so nothing else notices: precut_soon lived in
+# displayset_lib, which the supervisor does not load (live, 2026-12-11 20:01,
+# "watch: 495: precut_soon: not found"). The shell says so on stderr, which is
+# this log.
+grep -q 'not found' "$T/mgr.log" \
+  && fail "the supervisor ran something that is not there:
+$(grep 'not found' "$T/mgr.log")"
 # --- the detached supervisor must LOG, not discard ---------------------------
 # It daemonizes, so its stdout/stderr used to go to /dev/null and everything it
 # reports (the hotplug announcements above, "kanshi gone, restarting", a

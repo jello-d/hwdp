@@ -133,3 +133,15 @@ count_hooks() {   # <edge>
   done
   echo "$_n"
 }
+
+# precut_soon: start `hwdp precut` (the wallpapers of every desk not
+# attached, cut ahead) in the background, at low priority, holding none of
+# the caller's descriptors (7 the supervisor's FIFO, 8 and 9 its locks).
+# HWDP_PRECUT empty turns it off; the test harness does, so no test starts a
+# real cut. Called where a desk's layout or wallpapers can have changed: the
+# supervisor after a pass, the desk writers after a save.
+precut_soon() {
+  [ -n "${HWDP_PRECUT-1}" ] || return 0
+  ( nice -n 10 "$HWDP_LIBEXEC/cmd/precut" </dev/null 2>&1 \
+      | sed 's/^/hwdp precut: /' >&2 & ) 7<&- 8>&- 9>&-
+}
