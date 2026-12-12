@@ -1,0 +1,156 @@
+#!/bin/sh
+# hwdp precut: cut the wallpapers of every desk this box knows that is NOT
+# attached, ahead of its arrival, so docking to it finds its slices ready.
+#
+#   hwdp precut [DESK...]      the named desks (name or key), else every one
+#   hwdp precut --check [...]  say what is cut and what is not; cut nothing
+#
+# One line per desk: `<name> current`, `<name> cut`, or `<name> skipped
+# (<why>)`. Exit 1 if a cut failed, 2 on a bad argument.
+#
+# The desk attached now is skipped: the session's own changed hook cuts it,
+# against the live layout. Generic desks (a shape such as BL) are skipped:
+# they are a default for desks nobody laid out, not a layout of their own.
+#
+# WHAT A DESK IS CUT FOR, and why it matches the session to the byte: its
+# LAYOUT is the profile block the runtime kanshi config carries for it
+# (hwdp-<key>, or hwdp-builtin-alone for a laptop on its own), which is
+# what kanshi will apply, sticky scales injected and re-packed; its logical
+# sizes follow lsize, the compositor's rule; its millimetres come from the
+# sticky file's signature, the panel's own EDID as `outputs` saw it. A desk
+# with a panel the sticky file has never seen is skipped: without its size
+# the cut would be for a desk that does not exist. The slicer keys its cuts
+# by the outputs' rectangles, not their names, so a desk cut here under
+# EDID names is the same cut the session asks for by connector.
+#
+# Its IMAGES are every file the desk's own wallpapers and its shape's
+# defaults name, the most the integrator's composed map can hold; a cut the
+# map never uses costs disk and ages out of the slicer's cache in 30 days.
+# (end of --help)
+set -eu
+. "$HWDP_LIB/displayset_lib"
+. "$HWDP_LIB/desks_lib"
+
+check=0
+while [ "$#" -gt 0 ]; do
+  case $1 in
+    -h|--help) . "$HWDP_LIB/help_lib"; help_print "$0"; exit 0 ;;
+    --check) check=1; shift ;;
+    -*) echo "hwdp precut: unknown argument: $1 (try --help)" >&2; exit 2 ;;
+    *) break ;;
+  esac
+done
+
+_slicer=$(dirname "$HWDP_LIBEXEC")/bin/wallpaper-slicer
+[ -x "$_slicer" ] || _slicer=$(command -v wallpaper-slicer 2>/dev/null) \
+  || { echo "hwdp precut: no wallpaper-slicer" >&2; exit 1; }
+_wdir=${HWDP_WALLPAPER_DIR:-${HOME:-}/Pictures/wallpaper}
+
+# ONE AT A TIME: the supervisor and the desk writers both start one, and two
+# cutting the same images at once would write the same files at once.
+_rt=${XDG_RUNTIME_DIR:-/tmp}/hwdp
+mkdir -p "$_rt" 2>/dev/null || _rt=${XDG_RUNTIME_DIR:-/tmp}
+exec 8>"$_rt/precut.lock"
+flock 8
+
+# desk_layout <key>: `hwdp geometry` lines for the desk, from its block in
+# the runtime kanshi config; nothing (and 1) when it cannot be known.
+desk_layout() {
+  _blk=hwdp-$1
+  grep -q "^profile $_blk {" "$OUT" 2>/dev/null || {
+    [ "$(desk_kind "$1")" = BL ] || return 1
+    _blk=hwdp-builtin-alone
+  }
+  awk -v blk="$_blk" -v sticky="$STICKY" "$HWDP_AWK_LOGICAL"'
+    BEGIN {
+      FS = "\t"
+      while ((getline l < sticky) > 0) {
+        split(l, f, "\t")
+        if (f[3] ~ /@[0-9]+x[0-9]+$/) {
+          m = f[3]; sub(/.*@/, "", m); split(m, d, "x")
+          SC[f[1]] = f[2]; MW[f[1]] = d[1]; MH[f[1]] = d[2]
+        }
+      }
+      FS = " "
+    }
+    $1 == "profile" { inb = ($2 == blk); next }
+    inb && $1 == "}" { inb = 0; next }
+    inb && $1 == "output" && $0 !~ / disable[ \t]*$/ {
+      l = $0; sub(/^[ \t]*output "/, "", l)
+      n = l; sub(/".*/, "", n)
+      if (!match(l, / mode [0-9]+x[0-9]+/)) { bad = 1; next }
+      split(substr(l, RSTART + 6, RLENGTH - 6), md, "x")
+      tr = "normal"
+      if (match(l, / transform [a-z0-9-]+/)) tr = substr(l, RSTART + 11, \
+        RLENGTH - 11)
+      x = y = 0
+      if (match(l, / position -?[0-9]+,-?[0-9]+/)) {
+        split(substr(l, RSTART + 10, RLENGTH - 10), p, ","); x = p[1]
+        y = p[2]
+      }
+      s = ""
+      if (match(l, / scale [0-9.]+/)) s = substr(l, RSTART + 7, RLENGTH - 7)
+      if (s == "") s = SC[n]
+      if (s == "" || !(n in MW)) { bad = 1; next }
+      lsize(md[1], md[2], tr, s)
+      r = (tr ~ /90|270/)
+      nm = n; gsub(/ /, "_", nm)
+      printf "%s %d %d %s %s %d %d %d %d %s %d %d\n", nm, md[1], md[2], tr, \
+        s + 0, x, y, LW, LH, (LH > LW ? "portrait" : "landscape"), \
+        (r ? MH[n] : MW[n]), (r ? MW[n] : MH[n])
+      got = 1
+    }
+    END { exit (bad || !got) }' "$OUT"
+}
+
+# desk_images <key>: the cells every file it could show, as a slicer map.
+desk_images() {
+  { HWDP_DESK=$1 "$HWDP_LIBEXEC/cmd/surfaces" --wallpapers 2>/dev/null || :
+    HWDP_DESK=$1 "$HWDP_LIBEXEC/cmd/surfaces" --default-wallpapers \
+      2>/dev/null || :; } \
+    | sed -n 's/^[0-9][0-9]*[ \t][ \t]*[0-9][0-9]*[ \t][ \t]*//p' \
+    | sort -u | awk 'NF { print "0 " NR - 1 "  " $0 }'
+}
+
+if [ "$#" -gt 0 ]; then
+  _keys=$(for _a in "$@"; do
+      desk_resolve "$_a" || { echo "hwdp precut: no desk $_a" >&2; exit 2; }
+    done) || exit 2
+else
+  _keys=$(desk_keys)
+fi
+_here=$(desk_here)
+_map=$(mktemp "$_rt/precut.XXXXXX")
+trap 'rm -f "$_map"' EXIT INT TERM
+_rc=0
+for _k in $_keys; do
+  _nm=$(desk_table | awk -F"$TAB" -v k="$_k" '$1 == k { print $2; exit }')
+  _nm=${_nm:-$_k}
+  case $_k in *[!A-Z+]*) ;; *) continue ;; esac   # generic: not a layout
+  if printf '%s\n' "$_here" | grep -qx "$_k"; then
+    echo "$_nm skipped (attached: the session cuts it)"; continue
+  fi
+  if ! _lay=$(desk_layout "$_k"); then
+    echo "$_nm skipped (no layout with known scales and sizes)"; continue
+  fi
+  desk_images "$_k" > "$_map"
+  if [ ! -s "$_map" ]; then
+    echo "$_nm skipped (no wallpapers)"; continue
+  fi
+  if WALLPAPER_SLICER_LAYOUT=$_lay "$_slicer" -c -M "$_map" -d "$_wdir" \
+      >/dev/null 2>&1; then
+    echo "$_nm current"; continue
+  fi
+  if [ "$check" = 1 ]; then
+    echo "$_nm not cut"; continue
+  fi
+  if WALLPAPER_SLICER_LAYOUT=$_lay nice -n 10 "$_slicer" -M "$_map" \
+      -d "$_wdir" >/dev/null 2>&1 \
+     && WALLPAPER_SLICER_LAYOUT=$_lay "$_slicer" -c -M "$_map" \
+      -d "$_wdir" >/dev/null 2>&1; then
+    echo "$_nm cut"
+  else
+    echo "$_nm FAILED to cut"; _rc=1
+  fi
+done
+exit "$_rc"

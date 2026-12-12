@@ -429,6 +429,25 @@ can take one.
 .B \-\-resolve
 prints the key a name or key is filed by, exit 1 if none.
 .TP
+.BR "hwdp precut" " [" \-\-check "] [" \fIdesk\fR ...]
+Cut the wallpapers of every desk that is NOT attached (or the ones named),
+ahead of its arrival, so a dock to it finds its slices ready and the
+wallpaper changes once. A desk's layout is its block in the runtime kanshi
+config (what kanshi will apply), its millimetres the sticky file's; a desk
+with a panel the sticky file has never seen is skipped, as are the attached
+desk (the session's own hook cuts it) and generic desks. Its images are its
+own wallpapers and its shape's defaults. One line per desk:
+.BR current ,
+.BR cut ,
+.B not cut
+.RB ( \-\-check ,
+which cuts nothing) or
+.BR "skipped " ( why ).
+The supervisor starts it in the background after each pass, and the desk
+writers after a save;
+.B HWDP_PRECUT
+set empty turns that off. One runs at a time.
+.TP
 .BR "hwdp identify" " [" \-\-seconds
 .IR N "] [" \-\-parent
 .IR PID ]

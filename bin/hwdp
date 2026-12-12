@@ -21,6 +21,7 @@
 #   hwdp surfaces   this desk's named surfaces, resolved (--check validates)
 #   hwdp map        draw this desk in text: outputs, surfaces, grid, problems
 #   hwdp desks      every known desk by name; --name gives one a name
+#   hwdp precut     cut the wallpapers of desks not attached, ahead
 #   hwdp identify   label every monitor on its glass (--seconds N)
 #   hwdp watch      supervise the layout; fire display-change hooks
 #   hwdp apply      fire the changed hooks now, so a config change goes live
@@ -73,7 +74,7 @@ esac
 # a visible error and a UI that quietly keeps its old size.
 case $_cmd in
   id|shape|ui|panels|geometry|layout|capture|watch|apply) ;;
-  surfaces|map|arrange|desk|gdesk|profile|identify|desks|status) ;;
+  surfaces|map|arrange|desk|gdesk|profile|identify|desks|status|precut) ;;
   *) echo "hwdp: unknown command '$_cmd'" >&2
      echo "try: hwdp help" >&2
      exit 2 ;;

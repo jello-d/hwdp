@@ -171,6 +171,7 @@ fire_saved() {
   HWDP_HOOK_TAG='hwdp surfaces'
   . "$HWDP_LIB/hooks_lib"
   run_hooks saved
+  precut_soon 2>/dev/null       # a desk's wallpapers may have changed
 }
 
 # write_names: REPLACE the names list from `name [label]` lines on stdin, the

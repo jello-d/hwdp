@@ -492,6 +492,7 @@ start_kanshi
 wait "$runtime_pid" 2>/dev/null || true
 await_kanshi "$_m"
 changed_pass
+precut_soon
 schedule_unmapped
 
 # Degrade gracefully without inotifywait: kanshi runs, auto-reapply is lost,
@@ -595,7 +596,8 @@ schedule_settle() {   # [relayout]
       hup_kanshi
       await_kanshi "$_m"
       settle_current "$_g" || exit 0
-      changed_pass ) 7<&- 9>&- & )
+      changed_pass
+      precut_soon ) 7<&- 9>&- & )
 }
 
 # settle_hold <gen> <scheduled ms>: while the settle owes a re-generation

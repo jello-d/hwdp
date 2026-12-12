@@ -63,6 +63,7 @@ case "${1:-}" in
     if [ -e "$_lock" ] && ! ( flock -n 9 ) 9>"$_lock" 2>/dev/null; then
       "$HWDP_LIBEXEC/cmd/layout" >/dev/null 2>&1 \
         && "$HWDP_LIBEXEC/cmd/watch" >/dev/null 2>&1 || :
+      precut_soon 2>/dev/null   # after the config names the new layout
     fi
     exit 0 ;;
   -h|--help) . "$HWDP_LIB/help_lib"; help_print "$0"; exit 0 ;;
