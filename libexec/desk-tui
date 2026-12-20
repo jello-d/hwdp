@@ -32,9 +32,11 @@ times, - not placed at this desk):
                   MOVES if placed elsewhere at this desk; what overlapped
                   goes)
     f / F         pick the DEFAULT for that spot / no default
-    w             the cell's WALL KEY: the next key pressed (a-z 0-9
-                  - = [ ] ; ' , . /) jumps there from the overview; it
-                  moves from a cell that had it. Backspace: none
+    w             the WALL KEYS: a list of every workspace, its key
+                  the one that jumps there from the overview. A key
+                  pressed goes to the selected one and the next is
+                  selected; Backspace removes; Enter is done, Esc
+                  puts the keys back as they were
     x             clear that spot
     + / -         a column more / fewer     ] / [  a row more / fewer
     shift+arrows  move the cell's column left or right, or its row up or
@@ -244,9 +246,8 @@ def draw_dialog(scr, app, now):
     elif kind == "wpick":
         text = wpick_lines(app)
     elif kind == "wkey":
-        head, said = wkey_words(app)
-        text = [head, ""] + said + ["", "a key  that key", "Backspace  none",
-                                    "Esc  keep it"]
+        h, w = scr.getmaxyx()
+        text = keys_lines(app, w - 8, h - 4)
     elif kind == "error":
         h, w = scr.getmaxyx()
         text = error_lines(arg, w - 8, h - 4)
@@ -259,6 +260,20 @@ def draw_dialog(scr, app, now):
                 "n  revert now",
                 "reverting in %ds" % max(0, int(arg - now + 0.99))]
     box(scr, text)
+
+
+def keys_lines(app, width, height):
+    """The keys list: what a press does, then a row per workspace, the
+    selected one marked, scrolled to keep it in view."""
+    rows = key_rows(app)
+    sel = app.kmode["sel"]
+    fit = max(1, height - len(KEYS_HELP) - 4)
+    top = min(max(0, sel - fit + 1), max(0, len(rows) - fit))
+    out = ["WALL KEYS, one per workspace", ""] + list(KEYS_HELP) + [""]
+    for i, (cell, k, held) in enumerate(rows[top:top + fit], top):
+        out.append(("> " if i == sel else "  ") + "%d,%d  [%s]  %s" % (
+            cell + (k or " ", held or "(empty)")))
+    return [t[:width] for t in out]
 
 
 def box(scr, text):

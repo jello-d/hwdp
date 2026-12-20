@@ -36,9 +36,11 @@ four tabs over one desk:
                   d deletes one (asked first when it holds something);
                   Enter commits, evened out into a grid; Esc cancels
     x             clear the spot            f / F  the default / none
-    w             the cell's WALL KEY: the next key pressed (a-z 0-9
-                  - = [ ] ; ' , . /) jumps there from the overview; it
-                  moves from a cell that had it. Backspace: none
+    w             the WALL KEYS: a list of every workspace, its key
+                  the one that jumps there from the overview. A key
+                  pressed goes to the selected one and the next is
+                  selected; Backspace removes; Enter is done, Esc
+                  puts the keys back as they were
     b             the cell's wallpaper      + - ] [  columns and rows
                   (the picker shows each image; every cell with one shows
                   it cut across the panels the way the session cuts it,
@@ -88,9 +90,9 @@ from hwdp_desk.hwdp import Hwdp, OfflineHwdp, desk_lock # noqa: E402
 from hwdp_desk.model import (                           # noqa: E402
     HALVES, NEAR, REGION_OF, Desk, near_misses, slicer_layout, slicer_name)
 from hwdp_desk.words import (                           # noqa: E402
-    arrange_words, cell_words, covered, deltile_words, delname_words,
-    error_lines, label_of, mark_of, pick_words, review_lines,
-    selection_words, unsplit_words, where_words)
+    KEYS_HELP, arrange_words, cell_words, covered, deltile_words,
+    delname_words, error_lines, key_rows, label_of, mark_of, pick_words,
+    review_lines, selection_words, unsplit_words, where_words)
 
 try:
     import gi
@@ -1186,8 +1188,8 @@ def tab_buttons(keyed, ident):
             keyed(None, "non-starred-symbolic", "No default (F)", ord("F")),
             keyed("Wallpaper", "image-x-generic-symbolic",
                   "This cell's wallpaper (b)", ord("b")),
-            keyed("Key", "input-keyboard-symbolic",
-                  "This cell's wall key: press it next (w)", ord("w")),
+            keyed("Keys", "input-keyboard-symbolic",
+                  "Every workspace's wall key, in a list (w)", ord("w")),
             sep,
             keyed(None, "go-previous-symbolic",
                   "Move this column left (shift+Left)", curses_key("SLEFT")),
@@ -1281,7 +1283,10 @@ class Window:
     def _bar(self):
         """The buttons under the drawing: this tab's own, then save."""
         def keyed(label, icon, tip, code):
-            return button(label, icon, tip, lambda: self.press(code))
+            # A button is the App's key only with no dialog up: one waiting
+            # for keys took a second click on Keys as the key `w`.
+            return button(label, icon, tip, lambda: None if self.app.dialog
+                          else self.press(code))
         self.ident = Gtk.ToggleButton(icon_name="find-location-symbolic",
                                       tooltip_text="A label on every "
                                       "monitor (i)", focusable=False)
@@ -1681,6 +1686,84 @@ def pick_form(win, kind):
     return d, None
 
 
+KEY_THUMB = (80, 45)    # the keys list's thumbnails, smaller than a picker's
+
+
+def keys_form(win):
+    """The keys list (the App's "wkey"): a row per workspace with its
+    wallpaper, what it holds and its key. The dialog takes EVERY key
+    press and hands it to the App, which assigns it to the selected row
+    and selects the next; a click selects a row; Done is Enter."""
+    app = win.app
+    help_ = Gtk.Label(label="\n".join(KEYS_HELP), wrap=True, xalign=0,
+                      margin_start=18, margin_end=18, margin_top=10)
+    help_.add_css_class("dim-label")
+    rows = Gtk.ListBox(selection_mode=Gtk.SelectionMode.SINGLE,
+                       valign=Gtk.Align.START)
+    rows.add_css_class("boxed-list")
+    caps = []
+    for cell, k, held in key_rows(app):
+        r = Adw.ActionRow(title="Workspace %d,%d" % cell,
+                          subtitle=held or "(empty)", use_markup=False,
+                          activatable=True)
+        # A picture asks for its image's size; the clamp holds it to
+        # KEY_THUMB, and a cell with no wallpaper keeps the same space.
+        pic = Gtk.Picture(content_fit=Gtk.ContentFit.COVER,
+                          height_request=KEY_THUMB[1], can_shrink=True)
+        wall, _own = app.wall_at(cell)
+        if wall:
+            win.thumbs.into(os.path.join(app.hw.wallpaper_dir(), wall), pic)
+        r.add_prefix(Adw.Clamp(child=pic, maximum_size=KEY_THUMB[0],
+                               width_request=KEY_THUMB[0], margin_top=4,
+                               margin_bottom=4, valign=Gtk.Align.CENTER))
+        cap = Gtk.Label(width_chars=6)
+        r.add_suffix(cap)
+        caps.append(cap)
+        rows.append(r)
+
+    def refresh():
+        if not app.kmode:
+            return
+        for cap, (_c, k, _h) in zip(caps, key_rows(app)):
+            cap.set_text(k or "no key")
+            for cls, on in (("title-2", bool(k)), ("dim-label", not k)):
+                (cap.add_css_class if on else cap.remove_css_class)(cls)
+        r = rows.get_row_at_index(app.kmode["sel"])
+        if r is not None and rows.get_selected_row() is not r:
+            rows.select_row(r)
+            r.grab_focus()
+
+    def picked(_lb, row):
+        if row is not None and app.kmode:
+            app.kmode["sel"] = row.get_index()
+
+    def on_key(_c, keyval, _code, state):
+        name = Gdk.keyval_name(keyval) or ""
+        uc = Gdk.keyval_to_unicode(keyval)
+        code = key_code(name, chr(uc) if uc else "",
+                        bool(state & Gdk.ModifierType.SHIFT_MASK))
+        if code is None or state & Gdk.ModifierType.CONTROL_MASK:
+            return False
+        win.press(code)
+        return True
+    rows.connect("row-selected", picked)
+    keys = Gtk.EventControllerKey(
+        propagation_phase=Gtk.PropagationPhase.CAPTURE)
+    keys.connect("key-pressed", on_key)
+    body = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=8)
+    body.append(help_)
+    body.append(Gtk.ScrolledWindow(child=Adw.Clamp(
+        child=rows, margin_start=12, margin_end=12, margin_bottom=12),
+        vexpand=True))
+    done = Gtk.Button(label="Done")
+    done.connect("clicked", lambda _b: win.press(ENTER))
+    d = form_dialog(win, "Wall keys", done, body, width=520, height=640)
+    d.add_controller(keys)
+    d.rows, d.caps, d.on_key = rows, caps, on_key       # for a test
+    refresh()
+    return d, refresh
+
+
 def deltile_alert(win):
     head, said = deltile_words(win.app)
     return alert(win, head, "\n".join(said),
@@ -1691,7 +1774,7 @@ def deltile_alert(win):
 
 DIALOGS = {"keep": keep_alert, "quit": quit_alert, "error": error_alert,
            "delname": delname_alert, "unsplit": unsplit_alert,
-           "deltile": deltile_alert,
+           "deltile": deltile_alert, "wkey": keys_form,
            "name": name_form, "pick": lambda w: pick_form(w, "pick"),
            "wpick": lambda w: pick_form(w, "wpick")}
 RESPONSES = {"keep": ord("y"), "revert": ESC, "cancel": ESC,

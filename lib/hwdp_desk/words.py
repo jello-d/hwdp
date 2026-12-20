@@ -209,14 +209,21 @@ def cell_words(app):
                           app.plabel(d.conn)) if d else "none")
 
 
-def wkey_words(app):
-    """What the wall key wait says: (heading, the lines under it)."""
-    cell = tuple(app.vcell)
-    return "The wall key of cell %d,%d" % cell, [
-        "Press the key that jumps to this workspace from the overview",
-        "(now: %s). Shift+key there carries the focused window." %
-        app.keys.get(cell, "none"),
-        "A key another cell has moves here."]
+KEYS_HELP = ("Press a key: the selected workspace takes it and the next is"
+             " selected.", "Up/Down select   Backspace removes   Enter: done"
+             "   Esc: cancel", "Keys: a-z 0-9 - = [ ] ; ' , . /  (a key another"
+             " workspace has moves)")
+
+
+def key_rows(app):
+    """The keys list: (cell, its key or None, what it holds), row-major."""
+    rows = []
+    for cell in app.key_cells():
+        here = sorted((x for x in app.surfaces if (x.cx, x.cy) == cell),
+                      key=lambda x: (x.conn, REGIONS.index(x.region)))
+        rows.append((cell, app.keys.get(cell),
+                     ", ".join(full_name(app, x.name) for x in here)))
+    return rows
 
 
 def mark_of(app, n):

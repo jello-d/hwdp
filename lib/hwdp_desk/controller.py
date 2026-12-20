@@ -94,6 +94,7 @@ class App:
         self.wall_defaults = dict(hw.default_wallpapers())
         self.wpick = None                    # the wallpaper picker, if up
         self.keys = dict(hw.keys())          # {(cx, cy): its wall key}
+        self.kmode = None                    # the keys list, if up
         self.arr = None                      # an ARRANGEMENT being drafted
         self._mark_saved()
 
@@ -775,38 +776,60 @@ class App:
         elif 32 < k < 127:
             wp["filter"], wp["sel"] = wp["filter"] + chr(k), 0
 
-    # --- the wall key: the one key an overview jumps to this cell by ------
+    # --- the KEYS list: every workspace's wall key, assigned in turn ------
+    # A mode of its own, so it is plain when a key press assigns: every
+    # workspace a row (row-major, as the overview counts them), the
+    # selected one taking the next key and the selection moving on, so a
+    # desk is keyed by typing its keys in order. Up and Down move (h j k
+    # l are keys here), Backspace takes a row's key away. Enter is done
+    # (the keys stay, unsaved, as any edit does); Esc puts back the keys
+    # the list opened on.
+    def key_cells(self):
+        """The rows of the keys list: every cell, row-major."""
+        return [(cx, cy) for cy in range(self.grid[1])
+                for cx in range(self.grid[0])]
+
     def _wkey_open(self, now):
-        """Wait for the selected CELL's wall key: the next key pressed is
-        it (folded to lower case), Backspace takes it away, Esc keeps it.
-        A key another cell holds MOVES here, and that is said."""
         if self._blocked():
             return
+        self.kmode = {"sel": self.key_cells().index(tuple(self.vcell)),
+                      "before": dict(self.keys)}
         self.dialog = ("wkey", None)
-        self.msg = "cell %d,%d: press its wall key (%s), Backspace for" \
-            " none, Esc to keep %s" % (
-                self.vcell[0], self.vcell[1], " ".join(WALL_KEYS),
-                self.keys.get(tuple(self.vcell), "none"))
+        self.msg = "keys: press a key for the selected workspace"
+
+    def kmode_cell(self):
+        return self.key_cells()[self.kmode["sel"]]
 
     def _wkey_key(self, k):
-        cell = tuple(self.vcell)
+        cells = self.key_cells()
+        km = self.kmode
+        cell = cells[km["sel"]]
         c = chr(k).lower() if 32 < k < 127 else ""
         if k == ESC:
-            self.dialog, self.msg = None, "cell %d,%d: key kept" % cell
+            self.keys = km["before"]
+            self.kmode, self.dialog = None, None
+            self.msg = "wall keys: nothing changed"
+        elif k in ENTER:
+            self.vcell = list(cell)
+            self.kmode, self.dialog = None, None
+            self.msg = "%d workspace(s) keyed" % len(self.keys)
+        elif k == curses.KEY_DOWN:
+            km["sel"] = min(km["sel"] + 1, len(cells) - 1)
+        elif k == curses.KEY_UP:
+            km["sel"] = max(km["sel"] - 1, 0)
         elif k in (curses.KEY_BACKSPACE, curses.KEY_DC, 127, 8):
             self.keys.pop(cell, None)
-            self.dialog, self.msg = None, "cell %d,%d: no wall key" % cell
+            self.msg = "cell %d,%d: no wall key" % cell
         elif c and c in WALL_KEYS:
             was = [o for o, v in self.keys.items() if v == c and o != cell]
             for o in was:
                 del self.keys[o]
             self.keys[cell] = c
-            self.dialog = None
             self.msg = "cell %d,%d: wall key %s" % (cell + (c,)) + (
                 "  (taken from cell %d,%d)" % was[0] if was else "")
+            km["sel"] = min(km["sel"] + 1, len(cells) - 1)
         else:
-            self.msg = "not a wall key: one of %s, Backspace for none," \
-                " Esc to keep it" % " ".join(WALL_KEYS)
+            self.msg = "not a wall key: one of %s" % " ".join(WALL_KEYS)
 
     def _vsplit(self, now):
         """Cut the selected panel in THIS cell, or join it again: whole,

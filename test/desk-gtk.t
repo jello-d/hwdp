@@ -908,6 +908,41 @@ def arrange_tab(w, a, hw):
           a.arr is None and a.grid == (cols, rows)
           and w.groups["virtual"].get_visible(), (a.grid, cols, rows))
 
+def keys_list(w, a, hw):
+    """The keys list: a dialog that takes every key, row by row."""
+    key(w, Gdk.KEY_3)
+    a.vcell = [1, 0]
+    btn = [b for b in w.edits if "wall key" in (b.get_tooltip_text() or "")]
+    check("the Keys button is there", len(btn) == 1, len(btn))
+    btn[0].emit("clicked")
+    yield
+    check("Keys opens the list on the selected workspace",
+          w.alert and w.alert[0] == "wkey" and a.kmode["sel"] == 1
+          and w.alert[1].rows.get_selected_row().get_index() == 1,
+          (w.alert, a.kmode))
+    btn[0].emit("clicked")
+    yield
+    check("a second click on Keys is not the key w", a.keys == {}, a.keys)
+    d = w.alert[1]
+    d.on_key(None, Gdk.KEY_m, 0, 0)
+    yield
+    check("a key goes to the selected row, and the next is selected",
+          a.keys == {(1, 0): "m"} and a.kmode["sel"] == 2
+          and d.caps[1].get_text() == "m" and d.caps[0].get_text() == "no key"
+          and d.rows.get_selected_row().get_index() == 2,
+          (a.keys, a.kmode))
+    d.rows.select_row(d.rows.get_row_at_index(0))
+    d.on_key(None, Gdk.KEY_j, 0, 0)
+    yield
+    check("a click selects a row, and j is a key here, not a move",
+          a.keys == {(1, 0): "m", (0, 0): "j"}, a.keys)
+    d.on_key(None, Gdk.KEY_Return, 0, 0)
+    yield
+    check("Enter is done, the keys kept", not w.alert and a.dialog is None
+          and a.keys == {(1, 0): "m", (0, 0): "j"}, (w.alert, a.keys))
+    a.keys = {}
+    yield
+
 def delete_and_save(w, a, hw):
     key(w, Gdk.KEY_2)
     a.side = 1
@@ -930,7 +965,8 @@ def delete_and_save(w, a, hw):
 def drive(w, a, hw, outs):
     faint_and_lit()
     for step in (surfaces_tab(w, a, hw), virtual_tab(w, a, hw, outs),
-                 arrange_tab(w, a, hw), delete_and_save(w, a, hw)):
+                 arrange_tab(w, a, hw), keys_list(w, a, hw),
+                 delete_and_save(w, a, hw)):
         yield from step
 
 def activate(g):

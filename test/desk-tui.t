@@ -903,30 +903,39 @@ a.spawn, a.tab = sync, 2
 check("the keys load, and a fresh desk is not dirty",
       a.keys == {(2, 1): "z"} and not a.dirty(), a.keys)
 a.key(ord("w"), 0)
-check("w waits for the cell's key", a.dialog == ("wkey", None)
-      and "press its wall key" in a.msg, (a.dialog, a.msg))
+check("w opens the keys list on the selected cell",
+      a.dialog == ("wkey", None) and a.kmode["sel"] == 0, a.kmode)
 scr = Scr(80, 24)
 tui.render(scr, a, 0.0)
-check("the terminal asks for it", "The wall key of cell 0,0" in scr.text(),
-      scr.text())
+check("the terminal shows the list, every workspace a row",
+      "WALL KEYS" in scr.text() and "> 0,0  [ ]" in scr.text()
+      and "2,1  [z]" in scr.text(), scr.text())
 a.key(ord("j"), 0)
-check("the next key is the key, even one that moves elsewhere",
-      a.keys == {(2, 1): "z", (0, 0): "j"} and a.dialog is None
-      and a.vcell == [0, 0] and a.dirty(), (a.keys, a.vcell))
-a.key(ord("w"), 0); a.key(ord("*"), 0)
-check("a key that is not one is refused, still waiting",
-      a.dialog == ("wkey", None) and "not a wall key" in a.msg, a.msg)
-a.key(ord("M"), 0)
-check("upper case is the same key", a.keys[(0, 0)] == "m", a.keys)
-a.key(curses.KEY_RIGHT, 0); a.key(ord("w"), 0); a.key(ord("z"), 0)
+check("a key goes to the selected row and the next is selected; j is a"
+      " key here, not a move", a.keys == {(2, 1): "z", (0, 0): "j"}
+      and a.kmode["sel"] == 1 and a.dirty(), (a.keys, a.kmode))
+a.key(ord("*"), 0)
+check("a key that is not one is refused, nothing moves",
+      a.kmode["sel"] == 1 and "not a wall key" in a.msg, a.msg)
+a.key(curses.KEY_UP, 0); a.key(ord("M"), 0)
+check("Up selects, and upper case is the same key",
+      a.keys[(0, 0)] == "m" and a.kmode["sel"] == 1, (a.keys, a.kmode))
+a.key(ord("z"), 0)
 check("a key another cell has moves here, and that is said",
       a.keys == {(0, 0): "m", (1, 0): "z"}
       and "taken from cell 2,1" in a.msg, (a.keys, a.msg))
-a.key(ord("w"), 0); a.key(27, 0)
-check("Esc keeps it", a.keys[(1, 0)] == "z" and a.dialog is None, a.keys)
-a.key(ord("w"), 0); a.key(curses.KEY_BACKSPACE, 0)
-check("Backspace takes it away", a.keys == {(0, 0): "m"}, a.keys)
-check("the words say the cell's key", "key: none" in tui.cell_words(a)
+a.key(curses.KEY_UP, 0); a.key(curses.KEY_BACKSPACE, 0)
+check("Backspace takes the row's key away, staying on it",
+      a.keys == {(0, 0): "m"} and a.kmode["sel"] == 1, a.keys)
+a.key(10, 0)
+check("Enter is done, on the last row's cell", a.dialog is None
+      and a.kmode is None and a.vcell == [1, 0], (a.dialog, a.vcell))
+a.vcell = [0, 0]
+a.key(ord("w"), 0); a.key(ord("q"), 0); a.key(curses.KEY_BACKSPACE, 0)
+a.key(27, 0)
+check("Esc puts back the keys the list opened on",
+      a.keys == {(0, 0): "m"} and a.dialog is None, a.keys)
+check("the words say the cell's key", "key: m" in tui.cell_words(a)
       and "cell 0,0  wallpaper (default)  key m" in tui.review_lines(a),
       tui.cell_words(a))
 tui.render(scr, a, 0.0)
