@@ -2,8 +2,23 @@
 # hwdp desk: the interactive desk tool, in a terminal.
 #
 #   hwdp desk            the desk attached now
-#   hwdp desk <desk>     a NAMED desk (`hwdp desks`), attached or not; away
-#                        from it, saving writes its files without applying
+#   hwdp desk <desk>     another desk, by its name or key (see below)
+#
+# ANOTHER DESK, attached or not: `hwdp desks` lists every desk this box
+# knows (`*` marks the one attached now). Give its NAME, the first column,
+# or its KEY, the second:
+#
+#   hwdp desks                   find it
+#   hwdp desk  u2715h+p2721q     by name
+#   hwdp desk  ecc55f4b165f      by key
+#   hwdp desk  BL                a GENERIC desk, by its kind: the one any
+#                                laptop on its own falls back to
+#
+# Away from its panels the tool says so in its status line, and it edits
+# the desk's FILES: saving writes them and applies nothing (that happens
+# when the desk is next attached). What needs the panels is refused: the
+# live preview (p) and identify (i). The attached desk named this way
+# opens as usual. `hwdp desks --name` gives a desk a name of your own.
 #
 # Four tabs over one desk: the layout (where the panels sit and how they
 # turn), the surface names, the virtual grid with the surfaces placed in it,

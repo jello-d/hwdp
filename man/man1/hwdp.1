@@ -322,6 +322,11 @@ clears the spot,
 picks the DEFAULT for the spot and
 .B F
 clears it,
+.B w
+opens the WALL KEYS list, every workspace a row with its wallpaper, what
+it holds and its key: a key pressed goes to the selected row and the next
+is selected, Up and Down select, Backspace removes, Enter is done and Esc
+puts back the keys it opened on (a key another workspace had moves),
 .BR + " and " \-
 add and remove a column,
 .BR ] " and " [
@@ -497,7 +502,7 @@ with HWDP_SAVED set to the profile, and refreshes a running session's kanshi
 config, which carries every desk.
 .TP
 .B hwdp surfaces [\-\-map|\-\-grid|\-\-names|\-\-labels|\-\-wallpapers|\-\-raw|\
-\-\-default\-wallpapers|\-\-follow|\-\-check|\-\-write]
+\-\-default\-wallpapers|\-\-keys|\-\-follow|\-\-check|\-\-write]
 This desk's named SURFACES, resolved against the outputs switched on now, one
 line each (eight fields, FROZEN: a consumer refuses any other count):
 .IP
@@ -603,6 +608,22 @@ replaces them from
 .I "X Y FILE"
 lines on stdin, the rest of the desk file untouched; the surfaces writer
 keeps them.
+A
+.I "key cell <x> <y> <key>"
+line gives that workspace its WALL KEY, the one key a compositor's overview
+jumps to it by: one of a\-z, 0\-9 and
+.B "\- = [ ] ; ' , . /"
+(a key position, named by its unshifted US legend), each key and each cell
+at most once.
+.B \-\-keys
+prints
+.I "X Y KEY"
+for the keyed cells inside the grid, nothing when the desk sets none; what an
+unkeyed workspace gets is the consumer's.
+.B \-\-write\-keys
+replaces them from
+.I "X Y KEY"
+lines, the rest of the file untouched; the other writers keep them.
 .IP
 hwdp owns which part of which panel a name means at a desk, since only it can
 turn a fraction of a panel into pixels at the scale in force; what a name means
