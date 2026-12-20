@@ -145,7 +145,7 @@ _refuse "an unknown region" 'surface m "Dell WIDE SN3" cell 0 0 middle' \
 _refuse "an unquoted panel" 'surface m Dell cell 0 0' \
   'the panel must be a quoted EDID name'
 _refuse "not a surface line" 'surfaces m "Dell WIDE SN3" cell 0 0' \
-  'expected `grid`, `surface`, `split`, `wallpaper` or `default`'
+  'expected `grid`, `surface`, `split`, `wallpaper`, `key` or `default`'
 # Opposite halves in one cell are NOT a clash (comms + mail above prove it);
 # the same half in a DIFFERENT cell is not either.
 printf 'surface late "Dell PORTRAIT SN2" cell 5 5 bottom\n' >> "$F"
@@ -542,6 +542,55 @@ ww_any() {   # surfaces with any arguments, as ww runs it (DESK, the env)
     XDG_RUNTIME_DIR="$T/run" HWDP_SURFACES="$T/surf" HWDP_DESKS="$T/desks" \
     ${DESK:+HWDP_DESK="$DESK"} LAPTOP_ON=yes sh "$KA" surfaces "$@"
 }
+
+# --- wall keys: one key per workspace, per desk, by their own writer ---------
+# `X Y KEY` in, `key cell X Y KEY` in the desk file, `X Y KEY` out, cells in
+# the grid only. Both other writers keep them; this one keeps the rest.
+wk() { ww_any --write-keys; }
+printf 'grid 3 2\nsurface code DP-1 cell 1 0\n' | wr >/dev/null \
+  || fail "a desk to put keys on was refused"
+printf '0 0 fine.jpg\n' | ww >/dev/null || fail "a wallpaper was refused"
+_surf_before=$(grep -e '^surface ' -e '^wallpaper ' "$FD")
+: > "$T/saved.log"
+printf '%s\n' '0 0 m' '1 0 ;' "2 1 '" '0 1 /' | wk >/dev/null 2>"$T/err" \
+  || fail "--write-keys failed: $(cat "$T/err")"
+[ "$(ww_any --keys)" = "$(printf "0 0 m\n1 0 ;\n2 1 '\n0 1 /")" ] \
+  || fail "--keys: '$(ww_any --keys)'"
+[ "$(grep -e '^surface ' -e '^wallpaper ' "$FD")" = "$_surf_before" ] \
+  || fail "--write-keys changed the rest: $(cat "$FD")"
+grep -qx "saved $FD" "$T/saved.log" \
+  || fail "--write-keys must fire saved: $(cat "$T/saved.log")"
+printf 'surface code DP-2 cell 1 0\n' | wr >/dev/null || fail "a rewrite failed"
+printf '1 1 b.jpg\n' | ww >/dev/null || fail "a wallpaper rewrite failed"
+[ "$(ww_any --keys | wc -l)" -eq 4 ] \
+  || fail "the other writers dropped the keys: $(cat "$FD")"
+_before=$(cksum < "$FD")
+for _bad in '0 0 M' '0 0 mm' '0 0 *' '0 x m' '1 1' '0 0 m extra' '0 0 \'; do
+  printf '%s\n' '2 0 k' "$_bad" | wk >/dev/null 2>&1 \
+    && fail "--write-keys took a bad line: $_bad"
+done
+printf '0 0 a\n0 0 b\n' | wk >/dev/null 2>"$T/err" \
+  && fail "--write-keys took one cell twice"
+grep -q 'cell 0 0 is set twice' "$T/err" || fail "say the cell: $(cat "$T/err")"
+printf '0 0 a\n1 0 a\n' | wk >/dev/null 2>"$T/err" \
+  && fail "--write-keys took one key twice"
+grep -q '`a` is already cell 0 0' "$T/err" \
+  || fail "say where the key is: $(cat "$T/err")"
+[ "$(cksum < "$FD")" = "$_before" ] || fail "a refusal must leave the file"
+printf '0 0 a\n5 5 z\n' | wk >/dev/null || fail "a key outside the grid"
+[ "$(ww_any --keys)" = "0 0 a" ] \
+  || fail "a key outside the grid was published: $(ww_any --keys)"
+run --check 2>&1 | grep -q 'key for cell 5 5 is outside the grid' \
+  || fail "--check must note it: $(run --check 2>&1)"
+: | wk >/dev/null || fail "clearing the keys failed"
+_rc=0; _l=$(ww_any --keys) || _rc=$?
+[ "$_rc" = 0 ] && [ -z "$_l" ] || fail "no keys: exit 0 and nothing, $_rc '$_l'"
+grep -q '^key' "$FD" && fail "cleared keys left lines: $(cat "$FD")"
+_k=$(basename "$FD" .conf)
+printf '1 1 x\n' | DESK=$_k wk >/dev/null 2>"$T/err" \
+  || fail "--write-keys away from the desk: $(cat "$T/err")"
+grep -qx 'key cell 1 1 x' "$FD" || fail "the named desk did not get it"
+pass "keys: written, published in the grid, kept, refused whole, cleared"
 # hwdp knows no image of its own. A `wallpapers` provider is handed this
 # desk's SHAPE (the attached one's, or a desk's away from it from its files)
 # and its `X Y FILE` lines are published, anything else dropped.

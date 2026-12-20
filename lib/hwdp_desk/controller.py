@@ -4,7 +4,7 @@ import threading
 
 from .model import (
     HALVES, NEW_GRID, PREVIEW_SECONDS, SPLITS, SPLIT_OF, STEP, Surface,
-    clashes, contacts, drag_spot, nearest_valid, step)
+    WALL_KEYS, clashes, contacts, drag_spot, nearest_valid, step)
 from .words import DEFAULT_WALL, brief
 
 
@@ -93,6 +93,7 @@ class App:
         # integrator's, read only, never saved as the desk's own.
         self.wall_defaults = dict(hw.default_wallpapers())
         self.wpick = None                    # the wallpaper picker, if up
+        self.keys = dict(hw.keys())          # {(cx, cy): its wall key}
         self.arr = None                      # an ARRANGEMENT being drafted
         self._mark_saved()
 
@@ -110,6 +111,7 @@ class App:
         self.saved_splits = sorted(self.splits.items())
         self.saved_names = [list(n) for n in self.names]
         self.saved_walls = dict(self.walls)
+        self.saved_keys = dict(self.keys)
 
     @property
     def cur(self):
@@ -121,6 +123,7 @@ class App:
     def desk_dirty(self):
         return (self._surface_keys() != self.saved_surfaces
                 or self.walls != self.saved_walls
+                or self.keys != self.saved_keys
                 or self.grid != self.saved_grid
                 or sorted(self.splits.items()) != self.saved_splits
                 or (self.default.key() if self.default else None)
@@ -372,6 +375,7 @@ class App:
                 if n[0] not in {m[0] for m in names}]
         names_changed = names != self.saved_names
         walls = dict(self.walls) if self.walls != self.saved_walls else None
+        wkeys = dict(self.keys) if self.keys != self.saved_keys else None
         self.busy = ["saving", now, ""]
 
         def said(line):
@@ -404,6 +408,10 @@ class App:
             if walls is not None:
                 why = step("saving the wallpapers", self.hw.write_wallpapers,
                            walls)
+                if why:
+                    return why, "layout"
+            if wkeys is not None:
+                why = step("saving the wall keys", self.hw.write_keys, wkeys)
                 if why:
                     return why, "layout"
             if keep:
@@ -661,6 +669,7 @@ class App:
             return self._vtab(1 if k == 9 else -1)
         act = {ord("g"): self._vsplit, ord("x"): self._vclear,
                ord("b"): self._wpick_open,
+               ord("w"): self._wkey_open,
                ord("f"): lambda now: self._pick("default"),
                ord("F"): self._vnodefault,
                ord("t"): lambda now: self._transpose(),
@@ -765,6 +774,39 @@ class App:
             wp["filter"], wp["sel"] = wp["filter"][:-1], 0
         elif 32 < k < 127:
             wp["filter"], wp["sel"] = wp["filter"] + chr(k), 0
+
+    # --- the wall key: the one key an overview jumps to this cell by ------
+    def _wkey_open(self, now):
+        """Wait for the selected CELL's wall key: the next key pressed is
+        it (folded to lower case), Backspace takes it away, Esc keeps it.
+        A key another cell holds MOVES here, and that is said."""
+        if self._blocked():
+            return
+        self.dialog = ("wkey", None)
+        self.msg = "cell %d,%d: press its wall key (%s), Backspace for" \
+            " none, Esc to keep %s" % (
+                self.vcell[0], self.vcell[1], " ".join(WALL_KEYS),
+                self.keys.get(tuple(self.vcell), "none"))
+
+    def _wkey_key(self, k):
+        cell = tuple(self.vcell)
+        c = chr(k).lower() if 32 < k < 127 else ""
+        if k == ESC:
+            self.dialog, self.msg = None, "cell %d,%d: key kept" % cell
+        elif k in (curses.KEY_BACKSPACE, curses.KEY_DC, 127, 8):
+            self.keys.pop(cell, None)
+            self.dialog, self.msg = None, "cell %d,%d: no wall key" % cell
+        elif c and c in WALL_KEYS:
+            was = [o for o, v in self.keys.items() if v == c and o != cell]
+            for o in was:
+                del self.keys[o]
+            self.keys[cell] = c
+            self.dialog = None
+            self.msg = "cell %d,%d: wall key %s" % (cell + (c,)) + (
+                "  (taken from cell %d,%d)" % was[0] if was else "")
+        else:
+            self.msg = "not a wall key: one of %s, Backspace for none," \
+                " Esc to keep it" % " ".join(WALL_KEYS)
 
     def _vsplit(self, now):
         """Cut the selected panel in THIS cell, or join it again: whole,
@@ -876,6 +918,13 @@ class App:
         if gone:
             self.msg += "; dropped the wallpaper of " + ", ".join(
                 "cell %d,%d" % c for c in gone)
+        # A key is a look too: it goes with its cell, and is said.
+        gone = sorted(c for c in self.keys if c[0] >= w or c[1] >= h)
+        for c in gone:
+            del self.keys[c]
+        if gone:
+            self.msg += "; dropped the wall key of " + ", ".join(
+                "cell %d,%d" % c for c in gone)
 
     # --- moving workspaces: a column or a row, or the whole grid turned ----
     # What MOVES with a cell is everything it holds: its surfaces, its cuts,
@@ -900,6 +949,8 @@ class App:
                 f, _own = self.wall_at((cx, cy))
                 if f and where((cx, cy)) is not None:
                     shown[where((cx, cy))] = f
+        self.keys = {where(c): k for c, k in self.keys.items()
+                     if where(c) is not None}
         self.grid = grid
         self.walls = {c: f for c, f in shown.items()
                       if self.wall_defaults.get(c) != f}
@@ -998,7 +1049,7 @@ class App:
 
     def tile_holds(self, cell):
         """What a cell holds that deleting it would lose: its surfaces'
-        names, and its own wallpaper."""
+        names, and its own wallpaper (its wall key is in keys)."""
         names = [x.name for x in self.surfaces if (x.cx, x.cy) == cell]
         return names, self.walls.get(cell)
 
@@ -1008,7 +1059,7 @@ class App:
         if pos not in self.arr["at"]:
             return
         names, wall = self.tile_holds(self.arr["at"][pos])
-        if names or wall:
+        if names or wall or self.arr["at"][pos] in self.keys:
             self.dialog = ("deltile", pos)
         else:
             self._tile_gone(pos)
@@ -1083,6 +1134,8 @@ class App:
         kind = self.dialog[0]
         if kind == "wpick":
             return self._wpick_key(k, now)
+        if kind == "wkey":
+            return self._wkey_key(k)
         if kind == "error":
             d = self.dialog[1]
             if k in ENTER or k in (ESC, ord("q")):

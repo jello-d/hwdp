@@ -271,6 +271,22 @@ class Hwdp:
         return own if os.access(own, os.X_OK) else \
             shutil.which("wallpaper-slicer")
 
+    def keys(self):
+        """{(cx, cy): key}, this desk's wall keys inside its grid; empty
+        when it sets none (`hwdp surfaces --keys`)."""
+        rc, out, _ = self._surf("--keys")
+        found = {}
+        for ln in out.splitlines() if rc == 0 else []:
+            f = ln.split()
+            if len(f) == 3 and f[0].isdigit() and f[1].isdigit():
+                found[(int(f[0]), int(f[1]))] = f[2]
+        return found
+
+    def write_keys(self, keys):
+        rc, _, why = self._surf("--write-keys", stdin="".join(
+            "%d %d %s\n" % (x, y, k) for (x, y), k in sorted(keys.items())))
+        return rc, why
+
     def write_wallpapers(self, walls):
         rc, _, why = self._surf("--write-wallpapers", stdin="".join(
             "%d %d %s\n" % (x, y, f) for (x, y), f in sorted(walls.items())))

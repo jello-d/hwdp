@@ -36,6 +36,9 @@ four tabs over one desk:
                   d deletes one (asked first when it holds something);
                   Enter commits, evened out into a grid; Esc cancels
     x             clear the spot            f / F  the default / none
+    w             the cell's WALL KEY: the next key pressed (a-z 0-9
+                  - = [ ] ; ' , . /) jumps there from the overview; it
+                  moves from a cell that had it. Backspace: none
     b             the cell's wallpaper      + - ] [  columns and rows
                   (the picker shows each image; every cell with one shows
                   it cut across the panels the way the session cuts it,
@@ -540,7 +543,9 @@ def draw_cell(cr, app, vf, cx, cy, fg, accent, cut=None, at=None,
     cr.set_source_rgba(*(rgba(accent) if cur else rgba(fg, 0.18)))
     cr.stroke()
     head = (x + 4, y + 2, w - 8, CELL_HEAD - 2)
-    fit(cr, "%d,%d" % (cx, cy), head, rgba(fg, 0.6), sizes=(9,), align=0)
+    k = app.keys.get((cx, cy))
+    fit(cr, "%d,%d" % (cx, cy) + ("  [%s]" % k if k else ""), head,
+        rgba(fg, 0.6), sizes=(9,), align=0)
     wall, own = app.wall_at((cx, cy))
     if wall:
         fit(cr, wall if own else "(default) " + wall,
@@ -1181,6 +1186,8 @@ def tab_buttons(keyed, ident):
             keyed(None, "non-starred-symbolic", "No default (F)", ord("F")),
             keyed("Wallpaper", "image-x-generic-symbolic",
                   "This cell's wallpaper (b)", ord("b")),
+            keyed("Key", "input-keyboard-symbolic",
+                  "This cell's wall key: press it next (w)", ord("w")),
             sep,
             keyed(None, "go-previous-symbolic",
                   "Move this column left (shift+Left)", curses_key("SLEFT")),

@@ -84,6 +84,11 @@ class FakeHw:
     def write_wallpapers(self, walls):
         self.calls.append(("walls", dict(walls)))
         return 0, ""
+    def keys(self):
+        return {}
+    def write_keys(self, keys):
+        self.calls.append(("keys", dict(keys)))
+        return 0, ""
     def apply(self):
         self.calls.append(("apply",))
         return 0, ""

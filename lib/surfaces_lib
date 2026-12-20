@@ -85,6 +85,8 @@ surfaces_resolve() {
     return 0
   }
   BEGIN {
+    WALL_KEYS = " a b c d e f g h i j k l m n o p q r s t u v w x y z" \
+      " 0 1 2 3 4 5 6 7 8 9 - = [ ] ; \047 , . / "
     np = split(pids, pl, "\n")
     for (i = 1; i <= np; i++) { split(pl[i], f, " "); PID[f[1]] = f[2] }
   }
@@ -170,8 +172,30 @@ surfaces_resolve() {
       }
       WALL[k] = wf; nwp++; WX[nwp] = c[2]; WY[nwp] = c[3]; next
     }
+    if (kw == "key") {
+      # The WALL KEY of one workspace: the one key that jumps to it. One of
+      # WALL_KEYS (lower case; a key is a position, its shifted legend is
+      # the same key). Outside the grid is a note, as for a wallpaper.
+      if (!match(line, /^cell[ \t]+[0-9]+[ \t]+[0-9]+[ \t]+[^ \t]+[ \t]*$/))
+      {
+        err("key: expected `cell <x> <y> <key>`"); next
+      }
+      split(line, c, /[ \t]+/)
+      if (index(WALL_KEYS, " " c[4] " ") == 0) {
+        err("key: `" c[4] "` is not one key of a-z 0-9 - = [ ] ; \047 , . /")
+        next
+      }
+      k = c[2] SUBSEP c[3]
+      if (k in KEYAT) { err("key: cell " c[2] " " c[3] " is set twice"); next }
+      if (c[4] in KEYOF) {
+        err("key: `" c[4] "` is already cell " KEYOF[c[4]]); next
+      }
+      KEYAT[k] = c[4]; KEYOF[c[4]] = c[2] " " c[3]
+      nky++; YX[nky] = c[2]; YY[nky] = c[3]; next
+    }
     if (kw != "surface") {
-      err("expected `grid`, `surface`, `split`, `wallpaper` or `default`")
+      err("expected `grid`, `surface`, `split`, `wallpaper`, `key` or" \
+        " `default`")
       next
     }
     if (!name_panel(line, "surface")) next
@@ -223,6 +247,11 @@ surfaces_resolve() {
         if (GW && (WX[i] + 0 >= GW || WY[i] + 0 >= GH))
           note("the wallpaper for cell " WX[i] " " WY[i] " is outside the" \
             " grid (" GW "x" GH "); not used")
+    if (mode == "check")
+      for (i = 1; i <= nky; i++)
+        if (GW && (YX[i] + 0 >= GW || YY[i] + 0 >= GH))
+          note("the key for cell " YX[i] " " YY[i] " is outside the grid (" \
+            GW "x" GH "); not used")
     # --check lines up its names: as wide as the longest (12 at least).
     nw = (length(DN) > 12) ? length(DN) : 12
     for (i = 1; i <= n; i++) if (length(SN[i]) > nw) nw = length(SN[i])

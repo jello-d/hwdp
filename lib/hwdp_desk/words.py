@@ -78,8 +78,10 @@ def review_lines(app):
     for cy in range(app.grid[1]):
         for cx in range(app.grid[0]):
             out.append("")
+            k = app.keys.get((cx, cy))
             out.append("cell %d,%d  wallpaper %s" % (
-                cx, cy, wall_words(app, (cx, cy))))
+                cx, cy, wall_words(app, (cx, cy))) +
+                ("  key " + k if k else ""))
             for o in app.desk.on():
                 here = sorted((x for x in app.surfaces if x.conn == o.conn
                                and (x.cx, x.cy) == (cx, cy)),
@@ -160,6 +162,8 @@ def deltile_words(app):
     held = ", ".join(names) if names else ""
     if wall:
         held += ("; " if held else "") + "its wallpaper " + wall
+    if cell in app.keys:
+        held += ("; " if held else "") + "its wall key " + app.keys[cell]
     return "Delete workspace %d,%d?" % cell, [
         "It holds %s." % held,
         "Its surfaces are unplaced when the arrangement is committed (the"
@@ -196,11 +200,23 @@ def wall_words(app, cell):
 
 
 def cell_words(app):
-    """The selected cell's wallpaper, and the desk's default."""
+    """The selected cell's wallpaper, its wall key, and the desk's
+    default."""
     d = app.default
-    return "wallpaper: %s   default: " % wall_words(app, app.vcell) + (
+    return "wallpaper: %s   key: %s   default: " % (
+        wall_words(app, app.vcell), app.keys.get(tuple(app.vcell), "none")) + (
         "%s, %s of %s" % (full_name(app, d.name), d.region,
                           app.plabel(d.conn)) if d else "none")
+
+
+def wkey_words(app):
+    """What the wall key wait says: (heading, the lines under it)."""
+    cell = tuple(app.vcell)
+    return "The wall key of cell %d,%d" % cell, [
+        "Press the key that jumps to this workspace from the overview",
+        "(now: %s). Shift+key there carries the focused window." %
+        app.keys.get(cell, "none"),
+        "A key another cell has moves here."]
 
 
 def mark_of(app, n):

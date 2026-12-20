@@ -393,6 +393,10 @@ SPLIT_OF = {"top": "top-bottom", "bottom": "top-bottom",
 REGION_OF = {(0, 0, 1, 1): "full", (0, 0, 1, 0.5): "top",
              (0, 0.5, 1, 0.5): "bottom", (0, 0, 0.5, 1): "left",
              (0.5, 0, 0.5, 1): "right"}
+# The WALL KEYS a workspace can take (`hwdp surfaces --keys`): key
+# POSITIONS, named by their unshifted US legend, in the order a keyboard
+# reads them. Upper case is the same key, so it is folded, never stored.
+WALL_KEYS = "1234567890-=qwertyuiop[]asdfghjkl;'zxcvbnm,./"
 NEW_GRID = (3, 3)       # a desk that sets no grid starts here (the user's)
 
 

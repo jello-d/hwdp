@@ -14,8 +14,8 @@ command -v python3 >/dev/null 2>&1 || skip "python3 not installed"
 mkdir -p "$T/stub/cmd" "$T/stub2/cmd" "$T/walls/sub"
 : > "$T/walls/b.JPG"; : > "$T/walls/a.png"; : > "$T/walls/.hidden.jpg"
 : > "$T/walls/notes.txt"
-printf '%s\n' '#!/bin/sh' 'printf "0 0 a.png\n2 1 night sky.png\n"' \
-  > "$T/stub2/cmd/surfaces"
+printf '%s\n' '#!/bin/sh' '[ "$1" = --keys ] && exec printf "0 1 m\n2 0 ;\n"' \
+  'printf "0 0 a.png\n2 1 night sky.png\n"' > "$T/stub2/cmd/surfaces"
 chmod +x "$T/stub2/cmd/surfaces"
 printf '%s\n' '#!/bin/sh' 'echo "  hwdp surfaces: the REASON" >&2' \
   'echo "hwdp surfaces: --write: NOT written" >&2' 'exit 2' \
@@ -83,6 +83,13 @@ class FakeHw:
     def write_wallpapers(self, walls):
         self.calls.append(("walls", dict(walls)))
         return self.rc.get("walls", 0), "said no" if self.rc.get("walls") \
+            else ""
+    keysv = {}
+    def keys(self):
+        return dict(self.keysv)
+    def write_keys(self, keys):
+        self.calls.append(("keys", dict(keys)))
+        return self.rc.get("keys", 0), "said no" if self.rc.get("keys") \
             else ""
     unplaced = None
     def write_names(self, names, unplace=False):
@@ -814,6 +821,8 @@ real2.libexec = sys.argv[2] + "/stub2"
 check("--wallpapers is read cell by cell, spaces kept",
       real2.wallpapers() == {(0, 0): "a.png", (2, 1): "night sky.png"},
       real2.wallpapers())
+check("--keys is read cell by cell",
+      real2.keys() == {(0, 1): "m", (2, 0): ";"}, real2.keys())
 
 # The REAL Hwdp keeps all of what hwdp said: the reason comes before the
 # summary, and keeping only the last line is how the reason was lost.
@@ -885,6 +894,73 @@ a.names_blocked = "broken"
 a.key(curses.KEY_SRIGHT, 0)
 check("a desk whose files cannot be edited moves nothing",
       a.surfaces[0].cx == 0 and "cannot be edited" in a.msg, a.msg)
+
+# --- wall keys: one per workspace, `w` in the virtual tab, the next key -------
+a, hw = gridapp({}, {})
+hw.keysv, hw.gridv = {(2, 1): "z"}, (3, 2)
+a = tui.App(a.desk, hw)
+a.spawn, a.tab = sync, 2
+check("the keys load, and a fresh desk is not dirty",
+      a.keys == {(2, 1): "z"} and not a.dirty(), a.keys)
+a.key(ord("w"), 0)
+check("w waits for the cell's key", a.dialog == ("wkey", None)
+      and "press its wall key" in a.msg, (a.dialog, a.msg))
+scr = Scr(80, 24)
+tui.render(scr, a, 0.0)
+check("the terminal asks for it", "The wall key of cell 0,0" in scr.text(),
+      scr.text())
+a.key(ord("j"), 0)
+check("the next key is the key, even one that moves elsewhere",
+      a.keys == {(2, 1): "z", (0, 0): "j"} and a.dialog is None
+      and a.vcell == [0, 0] and a.dirty(), (a.keys, a.vcell))
+a.key(ord("w"), 0); a.key(ord("*"), 0)
+check("a key that is not one is refused, still waiting",
+      a.dialog == ("wkey", None) and "not a wall key" in a.msg, a.msg)
+a.key(ord("M"), 0)
+check("upper case is the same key", a.keys[(0, 0)] == "m", a.keys)
+a.key(curses.KEY_RIGHT, 0); a.key(ord("w"), 0); a.key(ord("z"), 0)
+check("a key another cell has moves here, and that is said",
+      a.keys == {(0, 0): "m", (1, 0): "z"}
+      and "taken from cell 2,1" in a.msg, (a.keys, a.msg))
+a.key(ord("w"), 0); a.key(27, 0)
+check("Esc keeps it", a.keys[(1, 0)] == "z" and a.dialog is None, a.keys)
+a.key(ord("w"), 0); a.key(curses.KEY_BACKSPACE, 0)
+check("Backspace takes it away", a.keys == {(0, 0): "m"}, a.keys)
+check("the words say the cell's key", "key: none" in tui.cell_words(a)
+      and "cell 0,0  wallpaper (default)  key m" in tui.review_lines(a),
+      tui.cell_words(a))
+tui.render(scr, a, 0.0)
+check("the cell's frame shows its key", "0,0 [m]" in scr.text(), scr.text())
+a.key(ord("s"), 0)
+saved = [c for c in hw.calls if c[0] == "keys"]
+check("a save writes the keys", saved == [("keys", {(0, 0): "m"})]
+      and not a.dirty(), hw.calls)
+hw.calls, a.vcell = [], [0, 0]
+a.key(curses.KEY_SRIGHT, 0)
+check("a key moves with its cell", a.keys == {(1, 0): "m"}, a.keys)
+a.key(ord("t"), 0)
+check("and turns with the grid", a.keys == {(0, 1): "m"}, a.keys)
+a, hw = gridapp({}, {})
+a.surfaces = [x for x in a.surfaces if x.cx < 2]
+a.keys = {(0, 0): "a", (2, 1): "b"}
+a.key(ord("-"), 0)
+check("a shrink drops a key that falls off, and says so",
+      a.grid == (2, 2) and a.keys == {(0, 0): "a"}
+      and "dropped the wall key of cell 2,1" in a.msg, (a.keys, a.msg))
+a, hw = gridapp({}, {})
+a.keys = {(1, 1): "q"}
+a.key(ord("A"), 0)
+a.arr["sel"] = (1, 1)
+a.key(ord("d"), 0)
+check("deleting a workspace with only a key asks first, naming it",
+      a.dialog and a.dialog[0] == "deltile"
+      and "wall key q" in " ".join(tui.deltile_words(a)[1]), a.dialog)
+a.key(ord("y"), 0); a.key(10, 0)
+check("committed, its key is gone", a.keys == {}, a.keys)
+a.names_blocked = "broken"
+a.key(ord("w"), 0)
+check("a desk whose files cannot be edited takes no key",
+      a.dialog is None and "cannot be edited" in a.msg, a.msg)
 
 # A name is in one place per desk, and moving it between being a surface
 # and being the default is SAID: the default's name placed in a cell once

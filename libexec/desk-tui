@@ -32,6 +32,9 @@ times, - not placed at this desk):
                   MOVES if placed elsewhere at this desk; what overlapped
                   goes)
     f / F         pick the DEFAULT for that spot / no default
+    w             the cell's WALL KEY: the next key pressed (a-z 0-9
+                  - = [ ] ; ' , . /) jumps there from the overview; it
+                  moves from a cell that had it. Backspace: none
     x             clear that spot
     + / -         a column more / fewer     ] / [  a row more / fewer
     shift+arrows  move the cell's column left or right, or its row up or
@@ -94,7 +97,7 @@ HELP = (
     "  p preview",
     "arrows select  a add  e label  D delete",
     "Tab panel  g split  Enter place  f/F default  x clear  b wallpaper"
-    "  +/- ]/[ grid  S-arrows move  t turn  A arrange",
+    "  w key  +/- ]/[ grid  S-arrows move  t turn  A arrange",
     "arrows / PgUp PgDn scroll")
 HELP_ARR = ("arrows place  S-arrows move it  d delete  Enter commit"
             "  Esc cancel")
@@ -240,6 +243,10 @@ def draw_dialog(scr, app, now):
         text = pick_lines(app)
     elif kind == "wpick":
         text = wpick_lines(app)
+    elif kind == "wkey":
+        head, said = wkey_words(app)
+        text = [head, ""] + said + ["", "a key  that key", "Backspace  none",
+                                    "Esc  keep it"]
     elif kind == "error":
         h, w = scr.getmaxyx()
         text = error_lines(arg, w - 8, h - 4)
@@ -375,7 +382,9 @@ def draw_virtual(scr, app, top, rows, cols, left):
             cur = [cx, cy] == app.vcell
             battr = (curses.color_pair(1) | curses.A_BOLD) if cur else \
                 curses.A_DIM
-            frame(scr, y0, x0, cw, ch, battr, title="%d,%d" % (cx, cy))
+            k = app.keys.get((cx, cy))
+            frame(scr, y0, x0, cw, ch, battr, title="%d,%d" % (cx, cy) +
+                  (" [%s]" % k if k else ""))
             for o in on:
                 bx, by, w, h = cells(o, mx, my, sc, y0 + 1, x0 + 2)
                 frame(scr, by, bx, w, h, fill=True)
