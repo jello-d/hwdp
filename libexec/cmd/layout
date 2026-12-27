@@ -340,4 +340,11 @@ emit_builtin_alone >>"$_otmp"
 # 0644: kanshi reads it as the session user, and mktemp makes it 0600.
 chmod 644 "$_otmp"
 mv "$_otmp" "$OUT"
+# The panels seen, for the registry (displayset_lib), OFF the critical path:
+# kanshi is waiting on this file, not on that one. Detached with every fd the
+# supervisor holds closed (7 FIFO, 8 settle lock, 9 lock), and stdout too, or
+# a caller reading `$(hwdp layout)` would wait for it.
+_pairs=$(awk -F"$TAB" -v OFS="$TAB" '{ print $1, $3 }' "$_map")
+( trap - EXIT INT TERM; exec 7>&- 8>&- 9>&-
+  panels_register "$_pairs" ) </dev/null >/dev/null 2>&1 &
 printf '%s\n' "$OUT"

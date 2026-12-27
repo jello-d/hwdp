@@ -5,6 +5,21 @@
 #   hwdp desks --name <desk> <new>  give a desk a name (`-` goes back to the
 #                                   one made from its hardware)
 #   hwdp desks --resolve <desk>     print the KEY a name (or key) is filed by
+#   hwdp desks --panels [<desk>...] each desk's panels by EDID hash
+#
+# --panels, for what draws before any compositor (a boot splash) and knows a
+# head only by its EDID: one line per panel of every known desk (or those
+# named),
+#   KEY SHA256 TRANSFORM X Y W H FLAGS
+# SHA256 the panel's raw EDID hashed as `hwdp id` hashes it; TRANSFORM as
+# kanshi writes it (wl_output_transform: normal, 90, 180, 270, flipped-*;
+# 90 turns the picture a quarter COUNTER-clockwise); X Y W H its LOGICAL
+# rect in the desk (the one `hwdp span` keys its slices by); FLAGS `builtin`,
+# `default` (holds the desk's default surface), both comma-joined, or `-`.
+# The layout is the one kanshi will apply (`hwdp precut` reads it the same
+# way). Hashes come from the panel registry, filled as panels are seen in a
+# session; a desk with a panel it never saw is skipped, said on stderr, as
+# is a desk whose layout cannot be known. Generic desks have no layout.
 #
 # A desk is filed by a KEY (its desk id, its plain id, or a shape for a
 # generic desk such as BL), which no one should have to type. Each also has a
@@ -31,8 +46,60 @@ if [ -t 1 ]; then
   fi
 fi
 
+# desk_panels_of <key>: the --panels lines, or `?<EDID name>` for the first
+# panel the registry has never seen.
+desk_panels_of() {
+  _lay=$(desk_layout "$1") || return 1
+  _dfl=$(HWDP_DESK=$1 "$HWDP_LIBEXEC/cmd/surfaces" --raw 2>/dev/null \
+    | awk -F"$TAB" '$1 == "default" { print $3; exit }')
+  printf '%s\n' "$_lay" | awk -v reg="$PANEL_IDS" -v k="$1" -v dfl="$_dfl" '
+    BEGIN {
+      FS = "\t"
+      while ((getline l < reg) > 0) {
+        if (l ~ /^#/) continue
+        split(l, f, "\t"); n = f[3]; gsub(/ /, "_", n)
+        S[n] = f[1]; R[n] = f[2]
+      }
+      FS = " "; d = dfl; gsub(/ /, "_", d)
+    }
+    NF {
+      if (!($1 in S)) { miss = $1; exit }
+      fl = (R[$1] == "builtin") ? "builtin" : ""
+      if (d != "" && (d == $1 || (d == "@builtin" && R[$1] == "builtin")))
+        fl = fl (fl == "" ? "" : ",") "default"
+      o = o k " " S[$1] " " $4 " " $6 " " $7 " " $8 " " $9 " " \
+        (fl == "" ? "-" : fl) "\n"
+    }
+    END { if (miss != "") print "?" miss; else printf "%s", o }'
+}
+
 case "${1:-}" in
   '') ;;
+  --panels)
+    shift
+    if [ $# -gt 0 ]; then
+      _ks=$(for _a in "$@"; do
+          desk_resolve "$_a" || { echo "hwdp desks: no desk named \`$_a\`" \
+            >&2; exit 2; }
+        done) || exit 2
+    else
+      _ks=$(desk_keys)
+    fi
+    for _k in $_ks; do
+      case $_k in *[!A-Z+]*) ;; *) continue ;; esac   # generic: no layout
+      _nm=$(desk_table | awk -F"$TAB" -v k="$_k" '$1 == k { print $2; exit }')
+      if ! _o=$(desk_panels_of "$_k"); then
+        echo "hwdp desks: ${_nm:-$_k} skipped (no layout with known scales" \
+          "and sizes)" >&2
+        continue
+      fi
+      case $_o in
+        \?*) echo "hwdp desks: ${_nm:-$_k} skipped (panel ${_o#?} never" \
+                "seen, so its EDID hash is unknown)" >&2 ;;
+        *) printf '%s\n' "$_o" ;;
+      esac
+    done
+    exit 0 ;;
   --resolve)
     [ $# -eq 2 ] || { echo "usage: hwdp desks --resolve <desk>" >&2; exit 2; }
     desk_resolve "$2" && exit 0

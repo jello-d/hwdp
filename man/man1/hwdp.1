@@ -412,7 +412,7 @@ the desk and is no key.
 .TP
 .BR "hwdp desks" " [" \-\-name
 .IR "desk new" "] [" \-\-resolve
-.IR desk ]
+.IR desk "] [" \-\-panels "]"
 Every desk the files describe, one per line: its NAME, its KEY (the id or
 shape its files are named by), its kind, grid, surfaces and panels (each
 with its native resolution, from the profile, and the laptop's from the
@@ -441,6 +441,33 @@ so
 can take one.
 .B \-\-resolve
 prints the key a name or key is filed by, exit 1 if none.
+.B \-\-panels
+.RI [ desk " ...]"
+prints, for what draws before any compositor and knows a screen only by its
+EDID, one line per panel of every known desk:
+.IR "key sha256 transform x y w h flags" .
+.I sha256
+is the panel's raw EDID hashed as
+.B hwdp id
+hashes it (its first 12 characters are the panel id
+.B hwdp id \-\-panels
+prints);
+.I transform
+is kanshi's (wl_output_transform, 90 a quarter turn counter-clockwise);
+the rect is the panel's logical one in the desk, the one
+.B hwdp span
+keys its slices by;
+.I flags
+are
+.BR builtin " and " default
+(holds the desk's default surface), comma-joined, or
+.BR \- .
+The hashes come from
+.IR ~/.config/hwdp/desks/panel-ids ,
+which
+.B hwdp layout
+fills as panels are seen in a session; a desk with a panel it never saw,
+or whose layout is unknown, is skipped with a note on stderr.
 .TP
 .BR "hwdp precut" " [" \-\-check "] [" \fIdesk\fR ...]
 Cut the wallpapers of every desk that is NOT attached (or the ones named),

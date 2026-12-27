@@ -28,6 +28,44 @@ mkdir -p "$_rtd" 2>/dev/null || _rtd=${XDG_RUNTIME_DIR:-/tmp}
 OUT=${KANSHI_OUT:-$_rtd/layout.config}
 TAB=$(printf '\t')
 
+# THE PANEL REGISTRY: which EDID hash is which panel. `hwdp id` hashes each
+# connector's raw EDID, but only for panels attached NOW; desks are filed by
+# EDID NAME, and a desk id cannot be inverted. So each sighting is kept, one
+# line per panel, `<sha256> TAB builtin|external TAB <EDID name>`, beside
+# the desk files (which an integrator may carry between boxes, taking the
+# sightings with them). Read by `hwdp desks --panels`.
+_pcfg=${XDG_CONFIG_HOME:-${HOME:-}/.config}/hwdp
+PANEL_IDS=${HWDP_PANEL_IDS:-${HWDP_DESKS:-$_pcfg/desks}/panel-ids}
+
+# panels_register <pairs>: record the panels attached now, from `<EDID name>
+# TAB <connector>` lines (what outputs() gives) joined on connector with the
+# panels probe's hashes. Rewritten only when it gains a line, and one writer
+# at a time; any failure leaves the file as it was.
+panels_register() {
+  _pp=$(probe_panels 2>/dev/null) || return 0
+  [ -n "$_pp" ] && [ -n "$1" ] || return 0
+  mkdir -p "$(dirname "$PANEL_IDS")" 2>/dev/null || return 0
+  (
+    exec 6>"$_rtd/panel-ids.lock"
+    flock 6
+    _pn=$( { printf '%s\n' "$_pp" | awk -F"$TAB" -v OFS="$TAB" \
+          -v pairs="$1" -v re="$HWDP_BUILTIN_RE" '
+        BEGIN { n = split(pairs, l, "\n")
+                for (i = 1; i <= n; i++) { split(l[i], f, "\t")
+                  if (f[2] != "") N[f[2]] = f[1] } }
+        ($2 in N) && $1 ~ /^[0-9a-f]+$/ {
+          print $1, ($2 ~ re ? "builtin" : "external"), N[$2] }'
+        grep -v '^#' "$PANEL_IDS" 2>/dev/null || :
+      } | awk -F"$TAB" 'NF == 3 && !seen[$1]++' | sort)
+    [ -n "$_pn" ] || exit 0
+    [ "$_pn" = "$(grep -v '^#' "$PANEL_IDS" 2>/dev/null)" ] && exit 0
+    _pt=$(mktemp "$PANEL_IDS.XXXXXX") || exit 0
+    { echo '# hwdp: panels seen, `<edid sha256> builtin|external <EDID name>`'
+      printf '%s\n' "$_pn"; } > "$_pt" && mv "$_pt" "$PANEL_IDS" \
+      || rm -f "$_pt"
+  )
+}
+
 # outputs: one TAB record per output we can actually act on,
 #   edid \t connector \t res_w \t res_h \t mm_w \t mm_h \t rate \t
 #   transform \t pos
