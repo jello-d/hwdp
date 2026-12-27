@@ -1,0 +1,128 @@
+#!/bin/sh
+# hwdp span: ONE image spanned across every desk this box knows, cut ahead
+# into a directory, and the slice for each panel of the desk attached now.
+#
+#   hwdp span --cut IMAGE DIR [DESK...]   cut IMAGE for the named desks
+#                                         (name or key), else every one
+#   hwdp span DIR                         the attached desk's slices
+#
+# For a session that cannot cut, or cannot read the desk files: a greeter,
+# running as another user, reads a copy of DIR made in the person's session.
+#
+# --cut prints one line per desk, `<name> cut` or `<name> skipped (<why>)`,
+# and exits 1 if a cut failed. A desk is cut for the layout kanshi will
+# apply to it (the same reading precut uses), so the attached desk is cut
+# too. Generic desks (a shape such as BL) are skipped: they have no layout
+# of their own. The slices are PNG.
+#
+# DIR holds one directory per desk key; each holds the slices and a file
+# `rects`, one `X,Y,WxH FILE` line per panel, its LOGICAL rectangle in the
+# layout (`hwdp geometry` fields 6 to 9). A slice is found by rectangle,
+# never by panel name: a cut is made under EDID names, the greeter asks by
+# connector, and a dock renumbers its connectors.
+#
+# The lookup prints `CONNECTOR<TAB>/abs/slice.png` for every enabled output
+# and exits 0 only when every one has a slice: 1 when this desk has no cut,
+# or its layout is not the one cut for (the caller shows its plain image),
+# 3 when there is no session to read the layout from, 2 on a bad argument.
+# (end of --help)
+set -eu
+. "$HWDP_LIB/displayset_lib"
+. "$HWDP_LIB/desks_lib"
+
+cut=0
+while [ "$#" -gt 0 ]; do
+  case $1 in
+    -h|--help) . "$HWDP_LIB/help_lib"; help_print "$0"; exit 0 ;;
+    --cut) cut=1; shift ;;
+    -*) echo "hwdp span: unknown argument: $1 (try --help)" >&2; exit 2 ;;
+    *) break ;;
+  esac
+done
+
+usage() {
+  echo "hwdp span: usage: hwdp span --cut IMAGE DIR [DESK...] | hwdp span" \
+    "DIR" >&2
+  exit 2
+}
+
+# lookup <dir>: the attached desk's slices, by rectangle.
+lookup() {
+  _geo=$("$HWDP_LIBEXEC/cmd/geometry" 2>/dev/null) && [ -n "$_geo" ] || {
+    echo "hwdp span: no layout to read (no session?)" >&2; exit 3; }
+  for _k in $(desk_here); do
+    _r=$1/$_k/rects
+    [ -f "$_r" ] || continue
+    if printf '%s\n' "$_geo" | awk -v rects="$_r" -v d="$1/$_k" '
+        BEGIN { while ((getline l < rects) > 0) {
+                  split(l, f, " "); F[f[1]] = f[2] } }
+        NF { k = $6 "," $7 "," $8 "x" $9
+             if (!(k in F)) { bad = 1; exit }
+             p = d "/" F[k]
+             if ((getline t < p) < 0) { bad = 1; exit }
+             close(p); o = o $1 "\t" p "\n" }
+        END { if (bad) exit 1; printf "%s", o }'; then
+      return 0
+    fi
+    echo "hwdp span: desk $_k was cut for another layout, or a slice" \
+      "is missing" >&2
+    exit 1
+  done
+  echo "hwdp span: no cut for the desk attached now" >&2
+  exit 1
+}
+
+if [ "$cut" = 0 ]; then
+  [ "$#" = 1 ] || usage
+  lookup "$1"
+  exit 0
+fi
+
+[ "$#" -ge 2 ] || usage
+_img=$1 _dir=$2
+shift 2
+[ -r "$_img" ] || { echo "hwdp span: cannot read $_img" >&2; exit 2; }
+case $_img in /*) ;; *) _img=$PWD/$_img ;; esac
+_slicer=$(dirname "$HWDP_LIBEXEC")/bin/wallpaper-slicer
+[ -x "$_slicer" ] || _slicer=$(command -v wallpaper-slicer 2>/dev/null) \
+  || { echo "hwdp span: no wallpaper-slicer" >&2; exit 1; }
+mkdir -p "$_dir"
+
+if [ "$#" -gt 0 ]; then
+  _keys=$(for _a in "$@"; do
+      desk_resolve "$_a" || { echo "hwdp span: no desk $_a" >&2; exit 2; }
+    done) || exit 2
+else
+  _keys=$(desk_keys)
+fi
+
+# cut_desk <key> <layout>: the slices into $_dir/<key>, then its rects.
+cut_desk() {
+  _out=$_dir/$1
+  _map=$(WALLPAPER_SLICER_LAYOUT=$2 WALLPAPER_SLICER_MIN=1 \
+    WALLPAPER_SLICER_FORMAT=png nice -n 10 "$_slicer" -o "$_out" "$_img" \
+    2>/dev/null) || return 1
+  printf '%s\n' "$2" | awk -v map="$_map" -v tab="$TAB" '
+    BEGIN { n = split(map, l, "\n")
+            for (i = 1; i <= n; i++) { split(l[i], f, tab)
+              p = f[2]; sub(/.*\//, "", p); F[f[1]] = p } }
+    NF { if (!($1 in F)) exit 1
+         print $6 "," $7 "," $8 "x" $9, F[$1] }' > "$_out/rects.new" \
+    && mv "$_out/rects.new" "$_out/rects"
+}
+
+_rc=0
+for _k in $_keys; do
+  _nm=$(desk_table | awk -F"$TAB" -v k="$_k" '$1 == k { print $2; exit }')
+  _nm=${_nm:-$_k}
+  case $_k in *[!A-Z+]*) ;; *) continue ;; esac   # generic: not a layout
+  if ! _lay=$(desk_layout "$_k"); then
+    echo "$_nm skipped (no layout with known scales and sizes)"; continue
+  fi
+  if cut_desk "$_k" "$_lay"; then
+    echo "$_nm cut"
+  else
+    echo "$_nm FAILED to cut"; _rc=1
+  fi
+done
+exit "$_rc"

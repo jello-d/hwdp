@@ -461,6 +461,31 @@ writers after a save;
 .B HWDP_PRECUT
 set empty turns that off. One runs at a time.
 .TP
+.BI "hwdp span \-\-cut " "image dir" "\fR [\fIdesk\fR ...]"
+Cut one
+.I image
+spanned over every desk this box knows (or the ones named), the attached
+one too, into
+.IR dir ,
+as PNG: for a session that can neither cut nor read the desk files, such
+as a greeter running as another user, which reads a copy of
+.IR dir .
+Each desk is cut for its block in the runtime kanshi config, as
+.B precut
+does; generic desks and desks with a panel the sticky file has never seen
+are skipped. One line per desk:
+.B cut
+or
+.BR "skipped " ( why ).
+.TP
+.BI "hwdp span " dir
+For the desk attached now, one
+.IB connector "\fR<TAB>\fP" slice
+line per enabled output, the slice found by the output's logical rectangle
+(so connector names and their order do not matter). Exit 0 only when every
+output has one; 1 when the desk has no cut or its layout has moved since
+(show the plain image), 3 with no session to read the layout from.
+.TP
 .BR "hwdp identify" " [" \-\-seconds
 .IR N "] [" \-\-parent
 .IR PID ]

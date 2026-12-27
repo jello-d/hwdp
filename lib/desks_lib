@@ -165,3 +165,63 @@ desk_here() {
   fi
   return 0
 }
+
+# desk_layout <key>: `hwdp geometry` lines for the desk, from its block in
+# the runtime kanshi config (what kanshi will apply, sticky scales injected
+# and re-packed), logical sizes by lsize and millimetres from the sticky
+# file; nothing (and 1) when it cannot be known. Panels are named by EDID,
+# spaces made `_`. precut and span cut for a desk not attached from this.
+desk_layout() {
+  _blk=hwdp-$1
+  if ! grep -q "^profile $_blk {" "$OUT" 2>/dev/null; then
+    if desk_here | grep -qx "$1"; then
+      # Attached with no block of its own (a laptop alone, or a desk never
+      # laid out): what kanshi applied is the fallback, written for it.
+      _blk=autoscale
+    elif [ "$(desk_kind "$1")" = BL ]; then
+      _blk=hwdp-builtin-alone   # written only while docked
+    else
+      return 1
+    fi
+  fi
+  awk -v blk="$_blk" -v sticky="$STICKY" "$HWDP_AWK_LOGICAL"'
+    BEGIN {
+      FS = "\t"
+      while ((getline l < sticky) > 0) {
+        split(l, f, "\t")
+        if (f[3] ~ /@[0-9]+x[0-9]+$/) {
+          m = f[3]; sub(/.*@/, "", m); split(m, d, "x")
+          SC[f[1]] = f[2]; MW[f[1]] = d[1]; MH[f[1]] = d[2]
+        }
+      }
+      FS = " "
+    }
+    $1 == "profile" { inb = ($2 == blk); next }
+    inb && $1 == "}" { inb = 0; next }
+    inb && $1 == "output" && $0 !~ / disable[ \t]*$/ {
+      l = $0; sub(/^[ \t]*output "/, "", l)
+      n = l; sub(/".*/, "", n)
+      if (!match(l, / mode [0-9]+x[0-9]+/)) { bad = 1; next }
+      split(substr(l, RSTART + 6, RLENGTH - 6), md, "x")
+      tr = "normal"
+      if (match(l, / transform [a-z0-9-]+/)) tr = substr(l, RSTART + 11, \
+        RLENGTH - 11)
+      x = y = 0
+      if (match(l, / position -?[0-9]+,-?[0-9]+/)) {
+        split(substr(l, RSTART + 10, RLENGTH - 10), p, ","); x = p[1]
+        y = p[2]
+      }
+      s = ""
+      if (match(l, / scale [0-9.]+/)) s = substr(l, RSTART + 7, RLENGTH - 7)
+      if (s == "") s = SC[n]
+      if (s == "" || !(n in MW)) { bad = 1; next }
+      lsize(md[1], md[2], tr, s)
+      r = (tr ~ /90|270/)
+      nm = n; gsub(/ /, "_", nm)
+      printf "%s %d %d %s %s %d %d %d %d %s %d %d\n", nm, md[1], md[2], tr, \
+        s + 0, x, y, LW, LH, (LH > LW ? "portrait" : "landscape"), \
+        (r ? MH[n] : MW[n]), (r ? MW[n] : MH[n])
+      got = 1
+    }
+    END { exit (bad || !got) }' "$OUT"
+}
