@@ -115,7 +115,23 @@ _out=$(env_run "$MGR" span --cut "$T/one.png" "$T/span" "$_key" 2>&1) \
   || fail "span --cut of an attached desk with no block failed: $_out"
 [ "$_out" = "one+two cut" ] || fail "the autoscale block was not read: $_out"
 
+# A desk no longer known: a full run removes its cut, and nothing else.
+mkdir -p "$T/span/deaddeaddead" "$T/span/notadesk"
+printf '0,0,1x1 a.png\n' > "$T/span/deaddeaddead/rects"
+: > "$T/span/deaddeaddead/a.png"
+: > "$T/span/notadesk/keep"
+_out=$(env_run "$MGR" span --cut "$T/one.png" "$T/span" "$_key" 2>&1)
+[ -d "$T/span/deaddeaddead" ] || fail "a run naming a desk pruned: $_out"
+_out=$(env_run "$MGR" span --cut "$T/one.png" "$T/span" 2>&1)
+printf '%s\n' "$_out" | grep -qx 'deaddeaddead removed' \
+  || fail "a dead desk was not said removed: $_out"
+[ "$(printf '%s\n' "$_out" | grep -c ' removed$')" = 1 ] \
+  || fail "want only the dead desk removed: $_out"
+[ ! -e "$T/span/deaddeaddead" ] || fail "the dead desk's cut is still there"
+[ -f "$T/span/notadesk/keep" ] || fail "a dir with no rects was touched"
+[ -f "$T/span/$_key/rects" ] || fail "the live desk's cut went"
+
 _rc=0; env_run "$MGR" span >/dev/null 2>&1 || _rc=$?
 [ "$_rc" = 2 ] || fail "no DIR exited $_rc, not 2"
 pass "span: cut from a block and from the fallback; lookup by rect, moved,\
-  missing, absent"
+ missing, absent; a dead desk pruned"

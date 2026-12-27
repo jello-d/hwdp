@@ -13,7 +13,10 @@
 # and exits 1 if a cut failed. A desk is cut for the layout kanshi will
 # apply to it (the same reading precut uses), so the attached desk is cut
 # too. Generic desks (a shape such as BL) are skipped: they have no layout
-# of their own. The slices are PNG.
+# of their own. The slices are PNG. A run over every desk (none named)
+# also removes the cut of a desk no longer known, `<key> removed`: only the
+# files a cut writes, then the directory, which stays if anything else is
+# in it.
 #
 # DIR holds one directory per desk key; each holds the slices and a file
 # `rects`, one `X,Y,WxH FILE` line per panel, its LOGICAL rectangle in the
@@ -112,6 +115,16 @@ cut_desk() {
 }
 
 _rc=0
+# prune: a desk directory (it holds a `rects`) whose key is no desk now.
+if [ "$#" = 0 ]; then
+  for _d in "$_dir"/*/; do
+    _d=${_d%/}
+    [ -f "$_d/rects" ] || continue
+    printf '%s\n' "$_keys" | grep -qx "${_d##*/}" && continue
+    rm -f "$_d/rects" "$_d/fingerprint" "$_d"/*.png
+    rmdir "$_d" 2>/dev/null && echo "${_d##*/} removed"
+  done
+fi
 for _k in $_keys; do
   _nm=$(desk_table | awk -F"$TAB" -v k="$_k" '$1 == k { print $2; exit }')
   _nm=${_nm:-$_k}
