@@ -48,6 +48,9 @@ grep -qx "$_hl	builtin	Acme LAP SN0" "$REG" \
 grep -qx "$_h1	external	Acme ONE SN1" "$REG" \
   || fail "the external's line is wrong: $(cat "$REG")"
 
+[ "$(stat -c %a "$REG")" = 644 ] \
+  || fail "the registry is mode $(stat -c %a "$REG"), not 644 like the desks"
+
 # Nothing new: not rewritten (an integrator carrying the file sees no churn).
 _before=$(ls -i "$REG")
 run layout >/dev/null 2>&1 || fail "second layout failed"

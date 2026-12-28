@@ -61,7 +61,8 @@ panels_register() {
     [ "$_pn" = "$(grep -v '^#' "$PANEL_IDS" 2>/dev/null)" ] && exit 0
     _pt=$(mktemp "$PANEL_IDS.XXXXXX") || exit 0
     { echo '# hwdp: panels seen, `<edid sha256> builtin|external <EDID name>`'
-      printf '%s\n' "$_pn"; } > "$_pt" && mv "$_pt" "$PANEL_IDS" \
+      printf '%s\n' "$_pn"; } > "$_pt" && chmod 644 "$_pt" \
+      && mv "$_pt" "$PANEL_IDS" \
       || rm -f "$_pt"
   )
 }
