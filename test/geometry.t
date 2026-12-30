@@ -77,3 +77,41 @@ _got=$(PATH="$T/bin:$PATH" WAYLAND_DISPLAY=wayland-test DISPLAY= \
 [ "$_got" = "$_want" ] || fail "wlr-randr parse wrong: got [$_got]"
 
 pass "backend seam + wlr-randr parse"
+
+# 3) every output off (DPMS-off reports no current mode; disabled is the same
+# projection): the default settle answers "nothing" with exit 1 within a
+# second, rather than sampling to the 30s cap. A lock taken on a dark screen
+# asks exactly this, and the wallpaper slicer behind it used to stall.
+cat > "$T/bin/offbackend" <<'EOF2'
+#!/bin/sh
+printf 'Acme X1 S1\teDP-1\t0\t0\t300\t190\t0\tnormal\t1\t0\t0\t1\n'
+EOF2
+chmod +x "$T/bin/offbackend"
+_t0=$(date +%s%N)
+_rc=0
+HWDP_GEOM_BACKEND="$T/bin/offbackend" "$DG" geometry >/dev/null 2>&1 \
+  || _rc=$?
+_ms=$(( ($(date +%s%N) - _t0) / 1000000 ))
+[ "$_rc" = 1 ] || fail "all outputs off: want exit 1, got $_rc"
+[ "$_ms" -lt 1500 ] || fail "all outputs off: took ${_ms}ms (want < 1500)"
+
+# 4) a brief all-off moment still waits: no current mode for one sample (a
+# record, not silence, which would be the backend abstaining), then it comes
+# back and holds, so the settle prints it (exit 0), not exit 1.
+cat > "$T/bin/blinkbackend" <<EOF2
+#!/bin/sh
+n=\$(cat "$T/blink" 2>/dev/null || echo 0); echo \$((n + 1)) >"$T/blink"
+if [ "\$n" -lt 1 ]; then
+  printf 'Acme X1 S1\teDP-1\t0\t0\t300\t190\t0\tnormal\t1\t0\t0\t1\n'
+  exit 0
+fi
+printf 'Acme X1 S1\teDP-1\t1920\t1200\t300\t190\t60\tnormal\t1\t0\t0\t1\n'
+EOF2
+chmod +x "$T/bin/blinkbackend"
+_rc=0
+_got=$(HWDP_GEOM_BACKEND="$T/bin/blinkbackend" "$DG" geometry 2>&1) \
+  || _rc=$?
+[ "$_rc" = 0 ] && [ "${_got%% *}" = eDP-1 ] \
+  || fail "brief all-off: want the output back (rc $_rc, got [$_got])"
+
+pass "an all-off desk answers fast; a blink still waits"

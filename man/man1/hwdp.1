@@ -108,7 +108,8 @@ Print one line per enabled output:
 projected from the shared layout probe. Settles by default (samples until
 the layout holds still);
 .B \-\-now
-prints one snapshot.
+prints one snapshot. With every output off (DPMS-off or disabled) it prints
+nothing and exits 1 within about a second.
 .IP
 MM_W/MM_H are the panel's PHYSICAL size from the EDID, and are 0 when it does
 not report one (some do not, and some lie), so treat 0 as unknown rather than

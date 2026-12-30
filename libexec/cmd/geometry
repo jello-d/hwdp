@@ -78,19 +78,33 @@ _snapshot() {
   '
 }
 
-# Generic settle: sample until two consecutive non-empty snapshots match (the
-# layout held still for one quiet window), capped by --timeout. Approximates an
+# Generic settle: sample until two consecutive snapshots match (the layout
+# held still for one quiet window), capped by --timeout. Approximates an
 # event-driven provider's debounce without needing the protocol.
+#
+# An EMPTY snapshot is an answer too (every output DPMS-off or disabled: a
+# lock taken on a dark screen asks then), but it must hold for EMPTY_SAMPLES
+# windows, so a brief all-off moment inside a reconfigure still waits for
+# the outputs to come back. It ends in exit 1 well under a second, not at
+# the 30s cap.
+EMPTY_SAMPLES=3
 _settle() {
   _q=$(awk "BEGIN{print $QUIET_MS/1000}")
   _max=$(awk "BEGIN{print int($TIMEOUT/($QUIET_MS/1000)) + 1}")
   _prev=""
+  _empty=0
   _i=0
   while [ "$_i" -lt "$_max" ]; do
     _cur=$(_snapshot) || return $?
-    if [ -n "$_cur" ] && [ "$_cur" = "$_prev" ]; then
-      printf '%s\n' "$_cur"
-      return 0
+    if [ -z "$_cur" ]; then
+      _empty=$((_empty + 1))
+      [ "$_empty" -lt "$EMPTY_SAMPLES" ] || return 1
+    else
+      _empty=0
+      if [ "$_cur" = "$_prev" ]; then
+        printf '%s\n' "$_cur"
+        return 0
+      fi
     fi
     _prev=$_cur
     sleep "$_q"
