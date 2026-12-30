@@ -21,11 +21,52 @@
 # applied none, unnoticed because one panel at its native mode looks the same
 # either way. Measured in a nested wayfire: "(null) (null) (null)" no match,
 # "Unknown Unknown Unknown" applied.
+#
+# A DARK OUTPUT IS STILL IN THE LAYOUT. Powering a panel off through
+# wlr-output-power-management (wlopm, a lock's blanking) makes wlroots
+# report it to wlr-randr as "Enabled: no" with no mode and no position,
+# exactly like a real disable, though the compositor keeps it placed. Read
+# that way, every surface on it vanished on each sleep and came back on
+# each wake, and a desk-sweeping consumer took both as map edits. So the
+# record of each LIT output is remembered per session and display, and an
+# output wlr-randr calls disabled while wlopm calls it "off" gets its last
+# lit record back, if the same panel was lit there. A real disable drops
+# the output from wlopm's list, so it stays disabled. Both measured in a
+# headless wayfire. HWDP_WLOPM names the tool (empty = no rescue). Dark
+# since before any lit probe means no memory, so it reads as disabled.
 set -u
 [ -n "${WAYLAND_DISPLAY:-}" ] || exit 1
 command -v wlr-randr >/dev/null 2>&1 || exit 1
+TAB=$(printf '\t')
 
-wlr-randr 2>/dev/null | awk '
+_lit=
+[ -z "${XDG_RUNTIME_DIR:-}" ] \
+  || _lit=$XDG_RUNTIME_DIR/hwdp/layout-lit.$WAYLAND_DISPLAY
+
+# remember RECORDS: store the lit records, rewriting only on a change.
+remember() {
+  [ -n "$_lit" ] || return 0
+  _new=$(printf '%s\n' "$1" | awk -F"$TAB" '$12 == 1 && $3 + 0 > 0')
+  [ -n "$_new" ] || return 0
+  _old=$(cat "$_lit" 2>/dev/null) || _old=
+  _all=$(printf '%s\n%s\n' "$_new" "$_old" \
+    | awk -F"$TAB" 'NF == 12 && !seen[$2]++' | sort)
+  [ "$_all" != "$_old" ] || return 0
+  mkdir -p "${_lit%/*}" 2>/dev/null || return 0
+  printf '%s\n' "$_all" >"$_lit.$$" && mv -f "$_lit.$$" "$_lit" \
+    || rm -f "$_lit.$$"
+}
+
+# dark RECORDS: the connectors wlopm calls "off", asked only when some
+# record is disabled and there is a memory to give back.
+dark() {
+  _wl=${HWDP_WLOPM-wlopm}
+  [ -n "$_wl" ] && [ -n "$_lit" ] && [ -r "$_lit" ] || return 0
+  printf '%s\n' "$1" | awk -F"$TAB" '$12 != 1' | grep -q . || return 0
+  "$_wl" 2>/dev/null | awk '$2 == "off" { print $1 }'
+}
+
+_recs=$(wlr-randr 2>/dev/null | awk '
   BEGIN { OFS = "\t" }
   function field(v) { return (v == "" || v == "(null)") ? "Unknown" : v }
   function flush(   nm) {
@@ -53,4 +94,20 @@ wlr-randr 2>/dev/null | awk '
   /^[ \t]+Transform:/ { tr = $2 }
   /^[ \t]+Scale:/     { sc = $2 }
   END                 { flush() }
+')
+[ -n "$_recs" ] || exit 0
+remember "$_recs"
+printf '%s\n' "$_recs" | awk -F"$TAB" -v OFS="$TAB" \
+  -v off="$(dark "$_recs")" -v lit="$_lit" '
+  BEGIN {
+    n = split(off, o, "\n")
+    for (i = 1; i <= n; i++) isoff[o[i]] = 1
+    if (n) while ((getline l < lit) > 0) {
+      split(l, f, "\t"); rec[f[2]] = l; nm[f[2]] = f[1]
+    }
+  }
+  $12 != 1 && ($2 in isoff) && ($2 in rec) && nm[$2] == $1 {
+    print rec[$2]; next
+  }
+  { print }
 '

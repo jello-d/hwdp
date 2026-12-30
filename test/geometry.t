@@ -78,8 +78,8 @@ _got=$(PATH="$T/bin:$PATH" WAYLAND_DISPLAY=wayland-test DISPLAY= \
 
 pass "backend seam + wlr-randr parse"
 
-# 3) every output off (DPMS-off reports no current mode; disabled is the same
-# projection): the default settle answers "nothing" with exit 1 within a
+# 3) every output off (no current mode: disabled, or dark with nothing
+# remembered): the default settle answers "nothing" with exit 1 within a
 # second, rather than sampling to the 30s cap. A lock taken on a dark screen
 # asks exactly this, and the wallpaper slicer behind it used to stall.
 cat > "$T/bin/offbackend" <<'EOF2'

@@ -82,8 +82,9 @@ _snapshot() {
 # held still for one quiet window), capped by --timeout. Approximates an
 # event-driven provider's debounce without needing the protocol.
 #
-# An EMPTY snapshot is an answer too (every output DPMS-off or disabled: a
-# lock taken on a dark screen asks then), but it must hold for EMPTY_SAMPLES
+# An EMPTY snapshot is an answer too (every output disabled, or dark with
+# no lit layout remembered: see the wlr-randr provider; a lock taken on a
+# dark screen can ask then), but it must hold for EMPTY_SAMPLES
 # windows, so a brief all-off moment inside a reconfigure still waits for
 # the outputs to come back. It ends in exit 1 well under a second, not at
 # the 30s cap.

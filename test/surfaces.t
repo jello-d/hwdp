@@ -20,6 +20,12 @@ mkdir -p "$T/bin" "$T/drm" "$T/surf"
 cat > "$T/bin/wlr-randr" <<'EOF'
 #!/bin/sh
 _out() {   # <conn> <make> <model> <serial> <w> <h> <x> <tr> <scale> <en>
+  case " ${DARK:-} " in *" $1 "*)
+    # wlroots' report of a panel powered off through wlopm: no mode, no place
+    printf '%s\n' "$1 \"$2 $3 $4 ($1)\"" "  Make: $2" "  Model: $3" \
+      "  Serial: $4" '  Physical size: 600x340 mm' '  Enabled: no'
+    return ;;
+  esac
   cat <<BLK
 $1 "$2 $3 $4 ($1)"
   Make: $2
@@ -39,6 +45,17 @@ _out DP-1 Dell PORTRAIT SN2 3840 2160 2880 90 "${PORTRAIT_SCALE:-1.000000}" yes
 _out DP-2 Dell WIDE SN3 3840 2160 5040 normal 1.000000 yes
 EOF
 chmod +x "$T/bin/wlr-randr"
+# wlopm lists the outputs that are switched on, each "on" or "off" (DARK
+# lists the off ones); a real disable drops it from the list.
+cat > "$T/bin/wlopm" <<'EOF'
+#!/bin/sh
+for c in eDP-1 DP-1 DP-2; do
+  case " ${DARK:-} " in *" $c "*) echo "$c off"; continue ;; esac
+  [ "$c" = eDP-1 ] && [ "${LAPTOP_ON:-yes}" != yes ] && continue
+  echo "$c on"
+done
+EOF
+chmod +x "$T/bin/wlopm"
 for _c in eDP-1 DP-1 DP-2; do
   mkdir -p "$T/drm/card1-$_c"
   printf connected > "$T/drm/card1-$_c/status"
@@ -51,9 +68,10 @@ run() {
     HWDP_MACHINE_PROVIDERS="$T/no-machine" HWDP_PROVIDER_ROOT="$T/no-user" \
     HWDP_DRM="$T/drm" XDG_RUNTIME_DIR="$T/run" HWDP_SURFACES="$T/surf" \
     HWDP_DESKS="$T/desks" \
-    LAPTOP_ON="${LAPTOP_ON:-yes}" \
+    LAPTOP_ON="${LAPTOP_ON:-yes}" DARK="${DARK:-}" \
+    ${HWDP_WLOPM+HWDP_WLOPM="$HWDP_WLOPM"} \
     PORTRAIT_SCALE="${PORTRAIT_SCALE:-1.000000}" \
-    sh "$KA" surfaces "$@"
+    sh "$KA" "${CMD:-surfaces}" "$@"
 }
 _id=$(env -i PATH="$T/bin:/usr/bin:/bin" HWDP_DRM="$T/drm" \
   HWDP_MACHINE_PROVIDERS="$T/no-machine" sh "$KA" id)
@@ -102,6 +120,32 @@ _o=$(LAPTOP_ON=no run 2>"$T/err") || fail "a switched-off panel failed the run"
 grep -q '`ref`: "Acme LAPTOP SN1" is attached but switched off' "$T/err" \
   || fail "the skip must be named on stderr: $(cat "$T/err")"
 pass "a switched-off panel is skipped, and said so"
+
+# --- a DARK panel (powered off through wlopm) keeps its surfaces --------------
+# wlroots reports it like a disable, but the compositor keeps it placed, so
+# the map must not change across a sleep and a wake (usher swept the desk on
+# each). It answers from the last lit probe; without wlopm it is disabled.
+_lit=$(run --map 2>&1) || fail "--map lit failed: $_lit"
+_dk=$(DARK=eDP-1 run --map 2>&1) || fail "--map dark failed: $_dk"
+[ "$_dk" = "$_lit" ] || fail "a dark panel changed the map:
+lit:  $_lit
+dark: $_dk"
+printf '%s\n' "$_dk" | grep -q '^ref eDP-1 ' \
+  || fail "the dark panel's surface must be in the map: $_dk"
+_o=$(DARK=eDP-1 HWDP_WLOPM= run 2>/dev/null) || fail "no-wlopm run failed"
+[ -z "$(_line ref)" ] || fail "with no wlopm a dark panel reads as disabled"
+_o=$(LAPTOP_ON=no DARK=DP-2 run 2>/dev/null) || fail "off+dark run failed"
+[ -z "$(_line ref)" ] || fail "a DISABLED panel beside a dark one was revived"
+_m=$T/run/hwdp/layout-lit.wayland-test
+sed 's/^Acme LAPTOP SN1/Acme OTHER SN9/' "$_m" >"$_m.x" && mv "$_m.x" "$_m"
+_o=$(DARK=eDP-1 CMD=geometry run --now 2>/dev/null) || :
+case $_o in *eDP-1*) fail "a memory of ANOTHER panel was given back: $_o"
+esac
+[ -n "$_o" ] || fail "geometry --now printed nothing at all"
+rm -f "$_m"
+_o=$(DARK=eDP-1 run 2>/dev/null) || fail "no-memory run failed"
+[ -z "$(_line ref)" ] || fail "with no lit memory a dark panel reads disabled"
+pass "a dark panel keeps its surfaces; no wlopm or no memory, as disabled"
 
 # --- --check: words, notes, and a panel nobody uses ---------------------------
 printf 'surface ghost "Nope MISSING SN9" cell 0 0\n' >> "$F"

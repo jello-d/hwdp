@@ -108,7 +108,9 @@ Print one line per enabled output:
 projected from the shared layout probe. Settles by default (samples until
 the layout holds still);
 .B \-\-now
-prints one snapshot. With every output off (DPMS-off or disabled) it prints
+prints one snapshot. A panel only powered off (DPMS, through
+wlr-output-power-management) is still in the layout and keeps its line, from
+the last time this session saw it lit. With every output disabled it prints
 nothing and exits 1 within about a second.
 .IP
 MM_W/MM_H are the panel's PHYSICAL size from the EDID, and are 0 when it does
@@ -955,6 +957,13 @@ provider is the integrator's: handed a desk's shape, it prints the default
 wallpaper of each cell as
 .IR "X Y FILE" ;
 hwdp ships none.
+.TP
+.B HWDP_WLOPM
+The wlr-output-power-management tool the wlr-randr layout provider asks
+which outputs are only powered off (default
+.BR wlopm ;
+empty turns the rescue off). wlroots reports such an output as disabled,
+so without it every surface on a dark panel vanishes until it wakes.
 .TP
 .B HWDP_UNMAPPED_SETTLE
 Seconds the connected set must hold still before
