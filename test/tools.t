@@ -8,7 +8,10 @@ harness_init tools
 _checker() {   # <file> -> the -n syntax check for its shebang
   case "$(head -1 "$1")" in
     *bash) bash -n "$1" ;;
-    *python*) python3 -m py_compile "$1" ;;
+    # compile() in memory, not py_compile: that writes __pycache__ into the
+    # checkout, which the test jail mounts read-only.
+    *python*) python3 -I -c 'import sys; f = sys.argv[1]
+compile(open(f, encoding="utf-8").read(), f, "exec")' "$1" ;;
     *) dash -n "$1" 2>/dev/null || sh -n "$1" ;;
   esac
 }

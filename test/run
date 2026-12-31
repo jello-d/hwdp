@@ -7,6 +7,8 @@
 # never silently omits coverage.
 set -eu
 _dir=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
+# The whole run in ONE jail (test/jail; harness_lib jails a lone test).
+[ -n "${TEST_JAILED:-}" ] || exec "$_dir/jail" sh "$0" "$@"
 
 _rc=0
 _pass=0

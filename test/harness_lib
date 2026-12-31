@@ -22,6 +22,10 @@
 harness_init() {   # <name>
   TEST_NAME=$1
   HERE=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)
+  # Every test runs in the shared jail (test/jail, vendored; walls in
+  # test/jail.conf), alone or under test/run. This re-runs the test inside
+  # it; TEST_JAILED says the decision is made, so it never nests.
+  [ -n "${TEST_JAILED:-}" ] || exec "$HERE/test/jail" sh "$0"
   T=$(mktemp -d) || T=
   case $T in
     /?*) [ -d "$T" ] ;;
@@ -80,7 +84,15 @@ fail() {
     # Sockets and fifos may not copy; everything else does, so a partial
     # copy is still kept and still named.
     cp -a "$T" "$_kept" 2>/dev/null || :
-    [ -d "$_kept" ] && printf 'kept   %s: %s\n' "$TEST_NAME" "$_kept" >&2
+    if [ "${TEST_JAILED:-}" = 1 ]; then
+      # The jail's /var/tmp is private and goes with it: say so, rather
+      # than name a path that will not exist.
+      printf 'NOT kept %s: jailed, /var/tmp is private (re-run with' \
+        "$TEST_NAME" >&2
+      printf ' TEST_HOST_REASON=<why> to keep it)\n' >&2
+    else
+      [ -d "$_kept" ] && printf 'kept   %s: %s\n' "$TEST_NAME" "$_kept" >&2
+    fi
   fi
   exit 1
 }
