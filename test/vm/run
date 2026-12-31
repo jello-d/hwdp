@@ -104,7 +104,7 @@ runcmd:
         printf '  %s status=%s modes1=%s edidread=%s edidstat=%s\n' \
           "$(basename "$c")" "$(cat "$c/status" 2>/dev/null)" \
           "$(head -1 "$c/modes" 2>/dev/null)" \
-          "$(wc -c < "$c/edid" 2>/dev/null)" \
+          "$(wc -c 2>/dev/null < "$c/edid")" \
           "$([ -s "$c/edid" ] && echo nonzero || echo zero)"
       done
 
