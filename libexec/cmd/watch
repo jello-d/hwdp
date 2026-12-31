@@ -432,7 +432,10 @@ start_kanshi() {
 # re-armed by each one, so plugging monitors in one at a time fires it ONCE,
 # for the desk that results. Detached and token-cancelled like the settle,
 # for the same reasons: no zombie, and teardown stands it down by removing
-# the token. Whether a desk NEEDS a profile is `hwdp profile --missing`, so
+# the token. It sleeps in steps of at most 1s and re-reads the token after
+# each, so a cancelled timer (re-armed, or the supervisor gone) ends within
+# a second: one 30s sleep outlived every supervisor by up to 30s. Whether a
+# desk NEEDS a profile is `hwdp profile --missing`, so
 # the supervisor and any reminder the integrator sets up agree by
 # construction. Fired again at the next login or hotplug if it is still
 # unmapped: there is no "declined" state, by the user's decision.
@@ -440,7 +443,11 @@ schedule_unmapped() {
   unmapped_gen=$((unmapped_gen + 1))
   printf '%s' "$unmapped_gen" >"$unmapped_token"
   _ug=$unmapped_gen
-  ( ( sleep "${HWDP_UNMAPPED_SETTLE:-30}"
+  ( ( for _d in $(awk -v s="${HWDP_UNMAPPED_SETTLE:-30}" \
+          'BEGIN { for (; s > 1; s--) print 1; if (s > 0) print s }'); do
+        sleep "$_d"
+        [ "$(cat "$unmapped_token" 2>/dev/null)" = "$_ug" ] || exit 0
+      done
       [ "$(cat "$unmapped_token" 2>/dev/null)" = "$_ug" ] || exit 0
       "$HWDP_LIBEXEC/cmd/profile" --missing >/dev/null 2>&1 || exit 0
       HWDP_ID=$(hwdp_id) || exit 0
@@ -836,8 +843,8 @@ hotplug_poll() {   # <inotify pid>: mark a SET change, or a kanshi death
 
 # wake_start / wake_stop: the poller's two writers into the wake FIFO, on
 # fd 6. Both are started BEFORE fd 6 is opened, so neither holds the read
-# end; the tick's own sleep is the only child that can outlive a kill, for
-# at most one interval, holding nothing but the unlinked FIFO.
+# end. The tick sleeps in the background and kills that sleep on TERM: a
+# foreground sleep outlived the kill by up to one interval (600s in a test).
 wake_start() {
   _upid="" _tpid=""
   trap 'wake_stop; exit 0' TERM INT
@@ -849,8 +856,15 @@ wake_start() {
       >"$wake_fifo" 2>/dev/null 9>&- &
     _upid=$!
   fi
-  while sleep "$HWDP_HOTPLUG_POLL" 9>&-; do echo tick || exit 0; done \
-    >"$wake_fifo" 2>/dev/null 9>&- &
+  ( _s=
+    trap '[ -z "$_s" ] || kill "$_s" 2>/dev/null; exit 0' TERM
+    while :; do
+      sleep "$HWDP_HOTPLUG_POLL" &
+      _s=$!
+      wait "$_s" || exit 0
+      _s=
+      echo tick || exit 0
+    done ) >"$wake_fifo" 2>/dev/null 9>&- &
   _tpid=$!
   exec 6<"$wake_fifo"
 }
