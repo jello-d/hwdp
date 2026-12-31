@@ -56,8 +56,12 @@ pass "an alongside hook starts with the edge"
 
 [ "$_us" -ge "$_me" ] || fail "the ordered hooks overlapped: u started \
 $_us before m ended $_me"
-order=$(awk '/-start/ { sub(/-start/, "", $1); printf "%s ", $1 }' "$T/ev")
-[ "$order" = "a m u " ] || fail "start order '$order', want 'a m u '"
+# The ORDERED hooks' order only. The alongside one is launched first, but
+# whether its first line lands before m's is a race between two new
+# processes (it lost ~1 run in 6); the overlap check above is its contract.
+order=$(awk '/^[mu]-start/ { sub(/-start/, "", $1); printf "%s ", $1 }' \
+  "$T/ev")
+[ "$order" = "m u " ] || fail "ordered start order '$order', want 'm u '"
 pass "the ordered hooks still run one at a time, machine root first"
 
 [ -n "$_ae" ] && [ "$_ae" -le "$_done" ] \
