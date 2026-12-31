@@ -85,7 +85,7 @@ run() {
   env -i PATH="$T/bin:/usr/bin:/bin" HOME="$T/home" \
     WAYLAND_DISPLAY=wayland-test HWDP_MACHINE_PROVIDERS="$T/no-machine" \
     KANSHI_PROFILES="$T/profiles" KANSHI_STICKY="$T/sticky" \
-    KANSHI_OUT="$T/out" HWDP_DRM="$T/drm" \
+    KANSHI_OUT="$T/out" HWDP_DRM="${HWDP_DRM_RUN:-$T/drm}" \
     ${STUB3:+STUB3="$STUB3"} ${LODPI_MAX_W:+LODPI_MAX_W="$LODPI_MAX_W"} \
     ${HWDP_TARGET_PPI:+HWDP_TARGET_PPI="$HWDP_TARGET_PPI"} \
     sh "$KA" "$@"
@@ -244,6 +244,31 @@ run layout >/dev/null
 rm -f "$T/profiles/$desk.conf"
 gen=$(run layout)
 grep -qi 'no matching layout profile' "$gen" || fail "emit did not synthesize"
+
+# --- the fallback names only the DRM set the profile choice saw -------------
+# A dock's MST panel reached the compositor ~4s before the DRM probe; a
+# fallback built from all the compositor's outputs matched them and, first
+# in the file, beat the desk's own profile. Control: DP-2 connected in DRM
+# too, so both externals are named; then DP-2 not yet in DRM: only DP-1.
+_fb() { awk '/^profile autoscale/,/^}/' "$1"; }
+mk_conn card1-DP-2 connected EDID-PANEL-C
+gen=$(run layout)
+_fb "$gen" | grep -q AAA111 && _fb "$gen" | grep -q BBB222 \
+  || fail "control: both panels in DRM, the fallback must name both:
+$(_fb "$gen")"
+mk_conn card1-DP-2 disconnected ''
+gen=$(run layout)
+_fb "$gen" | grep -q AAA111 || fail "the fallback lost DP-1: $(_fb "$gen")"
+_fb "$gen" | grep -q BBB222 && fail "the fallback named DP-2, which the \
+DRM set (the profile choice) has not seen: $(_fb "$gen")"
+# No DRM panels at all (X11, a nested session): nothing to filter by, so
+# every compositor output is named.
+mkdir -p "$T/no-drm"
+gen=$(HWDP_DRM_RUN="$T/no-drm" run layout)
+_fb "$gen" | grep -q AAA111 && _fb "$gen" | grep -q BBB222 \
+  || fail "with no DRM panels the fallback must name every output:
+$(_fb "$gen")"
+pass "the fallback names only the panels the profile choice saw"
 
 # --- shape: the desk kind (two rotated externals; the wall of three) --------
 [ "$(run shape)" = EP+EP ] || fail "2 portrait externals should be EP+EP"
