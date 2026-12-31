@@ -88,6 +88,18 @@ await() {   # <ERE> <seconds> [count]: wait for the log to say it (count times)
   return 1
 }
 in_config() { grep -q "$1" "$T/kanshi.conf" 2>/dev/null; }
+# await_config <text> <seconds>: the regenerated config says it, by then.
+# A deadline, not a fixed sleep: the re-generation runs `hwdp layout`,
+# which outlasted a 1s sleep under a loaded full run. A dropped
+# re-generation never writes it, so it still fails.
+await_config() {
+  _i=0
+  while [ "$_i" -lt $(($2 * 20)) ]; do
+    in_config "$1" && return 0
+    sleep 0.05; _i=$((_i + 1))
+  done
+  return 1
+}
 # stop: the supervisor, and then its LOCK must come free. Anything of the
 # supervisor's still holding fd 9 makes the next one a mere nudger (an
 # orphaned `sleep` did, 2026-11-15). Its own teardown takes one 50ms tick at
@@ -112,8 +124,7 @@ panel DP-2 edid-two 2560x1440
 await 'display set changed' 10 || fail "the plug was not seen: $(cat "$LOG")"
 printf 'x\n' >> "$T/cfg/wayfire.ini"
 await 'settle [0-9]+ runs' 10 || fail "no settle ran: $(cat "$LOG")"
-sleep 1
-in_config 2560 || fail "a config event inside the window dropped the \
+await_config 2560 10 || fail "a config event inside the window dropped the \
 re-generation; kanshi.conf: $(cat "$T/kanshi.conf"); log: $(cat "$LOG")"
 stop
 pass "a config event during a hotplug's settle keeps the re-generation"
@@ -130,8 +141,7 @@ panel DP-3 edid-three 1280x1024
 await 'display set changed' 10 || fail "the plug was not seen: $(cat "$LOG")"
 await 'writers ended' 10 || fail "the writers did not end: $(cat "$LOG")"
 await 'watching .*watcher [0-9]+' 10 2 || fail "no re-arm: $(cat "$LOG")"
-sleep 5
-in_config 1280 || fail "a re-arm inside the window lost the hotplug; \
+await_config 1280 10 || fail "a re-arm inside the window lost the hotplug; \
 kanshi.conf: $(cat "$T/kanshi.conf"); log: $(cat "$LOG")"
 stop
 pass "writers ending during a hotplug's settle do not lose it"
@@ -194,7 +204,13 @@ panel DP-5 edid-five 1920x1200
 # the lock (not a later stand-down check) keeps the two apart.
 sleep 1
 panel DP-6 edid-six 1920x1200
-sleep 4
+# Until the newest plug's pass has started (a deadline: a loaded run is
+# slow), then long enough for a wrong third pass to show.
+_i=0
+while [ "$(wc -l < "$T/slow.log")" -lt 2 ] && [ "$_i" -lt 200 ]; do
+  sleep 0.05; _i=$((_i + 1))
+done
+sleep 2
 [ -e "$T/overlap.log" ] && fail "two settles ran their hooks at once; log:
 $(cat "$LOG")"
 _starts=$(wc -l < "$T/slow.log")
