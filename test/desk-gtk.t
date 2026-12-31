@@ -1043,11 +1043,15 @@ walk(json.load(sys.stdin))' 2>/dev/null) || _seen=
     _i=$((_i + 1))
     sleep 0.2
   done
-  kill "$_gd" 2>/dev/null || :
+  # CLOSE the window, never kill the wrapper first: a killed
+  # dbus-run-session leaves its dbus-daemon running. gdesk then exits on
+  # its own and the wrapper stops its bus; the kill is the fallback.
+  swaymsg -s "$T/run/sway.sock" '[app_id=".*"] kill' >/dev/null 2>&1 || :
   _j=0
   while kill -0 "$_gd" 2>/dev/null && [ "$_j" -lt 25 ]; do
     _j=$((_j + 1)); sleep 0.2
   done
+  kill "$_gd" 2>/dev/null || :
 }
 _bus=
 _app_id_seen

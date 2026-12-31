@@ -77,7 +77,8 @@ sup() {   # <settle seconds> [poll seconds]: a supervisor; sets _sup
     HWDP_HOTPLUG_POLL="${2:-1}" HWDP_SETTLE_S="$1" \
     PATH="$T/bin:$PATH" "$MGR" watch >>"$LOG" 2>&1 &
   _sup=$!
-  harness_cleanup "kill $_sup 2>/dev/null"
+  # The slow hook's strays too, read at exit (the path is a literal now).
+  harness_cleanup "kill $_sup \$(cat '$T/strays' 2>/dev/null) 2>/dev/null"
 }
 await() {   # <ERE> <seconds> [count]: wait for the log to say it (count times)
   _i=0
@@ -180,6 +181,7 @@ echo start >> "$T/slow.log"
 # Left behind, as a hook's background job is: if it inherited the settle's
 # lock, every later settle would wait the 20s out.
 sleep 20 >/dev/null 2>&1 &
+echo \$! >> "$T/strays"
 sleep 1.5
 rmdir "$T/inhook" 2>/dev/null
 exit 0
