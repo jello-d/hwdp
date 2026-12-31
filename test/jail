@@ -43,7 +43,8 @@
 #                  private inside) or a freshly built plugin path. Unset or
 #                  empty binds nothing; `/`, $HOME or a parent of it is
 #                  refused, since binding it undoes the empty HOME
-#   keep NAME      pass environment variable NAME through, when set
+#   keep NAME      pass environment variable NAME through, when set (an
+#                  EMPTY value arrives unset)
 # Anything else is an error.
 #
 # TEST_JAILED records that the decision is MADE (1 jailed, host, vm), so
@@ -62,7 +63,7 @@ _no() {
 _bad() { echo "jail: $*" >&2; exit 2; }
 
 _root() {   # -> the repo: the nearest directory above this file with .git
-  _d=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd -P)
+  _d=$(CDPATH='' cd -- "$(dirname -- "$0")" && pwd -P)
   _r=$_d
   while [ "$_r" != / ]; do
     [ ! -e "$_r/.git" ] || { echo "$_r"; return 0; }
@@ -76,16 +77,20 @@ _root() {   # -> the repo: the nearest directory above this file with .git
 
 # _conf <file>: the directives as bwrap words in _ARGS; kept names in _KEEP.
 _conf() {
-  _n=0
-  [ -f "$1" ] || return 0
+  _n=0 _cf=$1
+  [ -f "$_cf" ] || return 0
   while IFS= read -r _l || [ -n "$_l" ]; do
     _n=$((_n + 1))
     _l=${_l%%#*}
-    set -f; set -- $_l; set +f
+    # Split into words ON PURPOSE (globbing off): a directive and its arg.
+    set -f
+    # shellcheck disable=SC2086
+    set -- $_l
+    set +f
     [ "$#" -gt 0 ] || continue
     [ "$#" = 2 ] || _bad "$_CONF:$_n: want 'DIRECTIVE ARG', not '$*'"
     _a=$2
-    case $_a in "~"|"~/"*) _a=$HOME${_a#"~"} ;; esac
+    case $_a in \~|\~/*) _a=$HOME${_a#\~} ;; esac
     case $1 in
       mask)   [ ! -d "$_a" ] || _ARGS="$_ARGS --tmpfs $_a" ;;
       ro)     [ -e "$_a" ] || _bad "$_CONF:$_n: ro $_a does not exist"
@@ -96,7 +101,7 @@ _conf() {
       keep)   _name "$_a"; _KEEP="$_KEEP $_a" ;;
       *)      _bad "$_CONF:$_n: unknown directive '$1'" ;;
     esac
-  done < "$1"
+  done < "$_cf"
 }
 
 _name() {   # <word>: a variable name, else an error naming the line
@@ -107,22 +112,26 @@ _name() {   # <word>: a variable name, else an error naming the line
 }
 
 _roenv() {   # <name>: bind each path listed in $name, read-only
-  eval "_list=\${$1:-}"
+  _nm=$1 _list=
+  eval "_list=\${$_nm:-}"
   _IFS=$IFS; IFS=:
-  set -f; set -- $_list; set +f
+  # Split on ":" ON PURPOSE (globbing off): the list's paths.
+  set -f
+  # shellcheck disable=SC2086
+  set -- $_list
+  set +f
   IFS=$_IFS
   for _p in "$@"; do
     [ -n "$_p" ] || continue
-    case $_p in
-      /*) ;; *) _bad "$_CONF:$_n: \$$1 holds '$_p', not an absolute path" ;;
+    _w="$_CONF:$_n: \$$_nm holds '$_p'"
+    case $_p in /*) ;; *) _bad "$_w, not an absolute path" ;; esac
+    case /$_p/ in *[[:space:]]*|*/../*|*/./*) _bad "$_w: a space, . or .." ;;
     esac
-    case /$_p/ in *[[:space:]]*|*/../*|*/./*)
-      _bad "$_CONF:$_n: \$$1 holds '$_p': a space, . or .." ;; esac
-    _q=${_p%/}
-    case $HOME/ in "${_q:-/}"/*|"$_q"/)
-      _bad "$_CONF:$_n: \$$1 holds '$_p', which is / or \$HOME or a" \
-        "parent of it" ;; esac
-    [ -e "$_p" ] || _bad "$_CONF:$_n: \$$1 holds '$_p', which does not exist"
+    _q=$(printf '%s' "$_p" | sed 's:/*$::')
+    [ -n "$_q" ] || _bad "$_w, which is /"
+    case $HOME/ in "$_q"/*) _bad "$_w, which is \$HOME or a parent of it" ;;
+    esac
+    [ -e "$_p" ] || _bad "$_w, which does not exist"
     _ARGS="$_ARGS --ro-bind $_p $_p"
   done
 }
@@ -148,11 +157,15 @@ _env() {
   _e=
   for _v in PATH HOME USER LOGNAME LANG TERM TZ SHELL $_KEEP \
             $(env | sed -n 's/^\(LC_[A-Z_]*\)=.*/\1/p'); do
+    _set= _val=
     eval "_set=\${$_v+y}"
     [ -n "$_set" ] || continue
     eval "_val=\$$_v"
-    case $_val in *[[:space:]]*|'')
-      _bad "\$$_v holds a space or is empty; the jail passes words only" ;;
+    # Words only: an EMPTY value passes as UNSET (a word list cannot carry
+    # it), and a value with a space is refused rather than split.
+    [ -n "$_val" ] || continue
+    case $_val in *[[:space:]]*)
+      _bad "\$$_v holds a space; the jail passes words only" ;;
     esac
     _e="$_e --setenv $_v $_val"
   done
