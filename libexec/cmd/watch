@@ -719,6 +719,11 @@ settle_hold() {
   while [ -e "$relayout_due" ]; do
     _k=$(cat "$kernel_f" 2>/dev/null) || _k=0
     _n=$(now_ms)
+    # EMPTY means the poller is writing it NOW: `now_ms >"$kernel_f"`
+    # truncates, then forks date. Read as 0 that was the whole clock, a
+    # huge gap, and the hold ended mid-burst, settling a half-arrived desk
+    # (caught as uevent.t's rare two-pass flake: the log said gap = now).
+    [ -n "$_k" ] || _k=$_n
     [ $((_n - _k)) -lt "$settle_ms" ] \
       && [ $((_n - $2)) -lt "$HWDP_SETTLE_MAX_MS" ] || return 0
     [ -n "$_said" ] \
