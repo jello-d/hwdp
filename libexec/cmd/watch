@@ -195,7 +195,7 @@ pid_alive() {  # 0 if the pid is running and not a zombie
 # the SAME compositor, i.e. its environment carries our XDG_RUNTIME_DIR and
 # WAYLAND_DISPLAY. Unreadable (another uid, no /proc) means not ours.
 _env_of() {  # <pid> <VAR>: the value in that process's environment
-  tr '\0' '\n' < "/proc/$1/environ" 2>/dev/null | sed -n "s/^$2=//p"
+  tr '\0' '\n' 2>/dev/null < "/proc/$1/environ" | sed -n "s/^$2=//p"
 }
 session_kanshi_pids() {  # every live, non-zombie kanshi of THIS session
   for p in $(pgrep -x kanshi 2>/dev/null); do
@@ -235,7 +235,7 @@ hup_kanshi() {  # reload this session's kanshi, and no one else's
 # here. A reload by anything else is not seen, which kanshi_applied answers
 # with a profile that differs, so the settle waits, as it always did.
 kanshi_config_of() {   # <pid>
-  tr '\0' '\n' < "/proc/$1/cmdline" 2>/dev/null \
+  tr '\0' '\n' 2>/dev/null < "/proc/$1/cmdline" \
     | awk 'c { print; exit } $0 == "--config" { c = 1 }'
 }
 kanshi_loading() {   # <pid>
@@ -271,7 +271,7 @@ kanshi_loading() {   # <pid>
 # So is an EMPTY command line: a caller that exited but is not yet reaped is
 # a zombie, which has none (the first dock with this said "pid N ()").
 nudge() {
-  _cl=$(tr '\0' ' ' < "/proc/$PPID/cmdline" 2>/dev/null | cut -c1-100 \
+  _cl=$(tr '\0' ' ' 2>/dev/null < "/proc/$PPID/cmdline" | cut -c1-100 \
     | sed 's/ $//') || :
   if [ "$PPID" = 1 ] || [ -z "$_cl" ]; then
     _by="a caller that had already exited"

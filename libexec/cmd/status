@@ -109,7 +109,7 @@ supervisor() {
     [ -e "$_f" ] || continue
     _sp=${_f##*/watch.}; _sp=${_sp%.kanshi}
     alive "$_sp" || continue
-    tr '\0' ' ' < "/proc/$_sp/cmdline" 2>/dev/null | grep -q 'cmd/watch' \
+    tr '\0' ' ' 2>/dev/null < "/proc/$_sp/cmdline" | grep -q 'cmd/watch' \
       || continue
     printf '%s\n' "$_sp"
     return 0
@@ -138,7 +138,7 @@ show_watch() {
   # line; unreadable, the name is taken as said.
   _vn=$(printf '%s' "$_v" \
     | sed -n "s/^configuration for profile '\(.*\)' applied.*/\1/p")
-  _kc=$(tr '\0' '\n' < "/proc/$_kp/cmdline" 2>/dev/null \
+  _kc=$(tr '\0' '\n' 2>/dev/null < "/proc/$_kp/cmdline" \
     | awk 'p { print; exit } $0 == "--config" { p = 1 }')
   if [ -n "$_vn" ] && [ -r "$_kc" ] && ! awk -v n="$_vn" '
       $1 == "profile" { sub(/[ \t]*\{.*/, "", $0); sub(/^[ \t]*profile[ \t]+/,
