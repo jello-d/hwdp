@@ -340,7 +340,12 @@ inotify_pid=""
 hotplug_pid=""
 watchdog_pid=""
 cleanup() {
-  trap - INT TERM HUP EXIT
+  # IGNORE further signals, never reset them to default: a second TERM (a
+  # caller's kill, then its exit trap's) landing after a reset killed us
+  # before the kills below, orphaning kanshi, the watcher and the poller
+  # (mgr.t, 1 run in 8, under the shared runner's leftover check).
+  trap '' INT TERM HUP
+  trap - EXIT
   [ -n "${watchdog_pid:-}" ] && kill "$watchdog_pid" 2>/dev/null
   [ -n "${hotplug_pid:-}" ]  && kill "$hotplug_pid"  2>/dev/null
   [ -n "${inotify_pid:-}" ]  && kill "$inotify_pid"  2>/dev/null
