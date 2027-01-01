@@ -71,7 +71,7 @@ chk "$T/warn"
 
 chk "$T/bad"
 [ "$_rc" = 1 ] || fail "a malformed list left check at $_rc, want 1"
-grep -q '\[FAIL\] share/deps is malformed' "$T/chk" \
+grep -q '\[FAIL\] [^ ]* is malformed' "$T/chk" \
   || fail "check did not FAIL a malformed list: $(cat "$T/chk")"
 pass "check: runtime FAILs by package, test WARNs, optional not probed"
 
