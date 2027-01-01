@@ -166,8 +166,10 @@ provisioning layer (e.g. tackup) that fills the seams.
 `share/deps` is the one list of system packages, each tagged runtime, test
 or optional, with the Debian/Ubuntu package that provides it.
 `./setup.sh deps` prints it for a provisioner; `./setup.sh check` fails on a
-missing runtime dep and warns on a missing test dep. Nothing here installs
-packages.
+missing runtime dep and warns on a missing test dep.
+`./setup.sh deps install [runtime|test|optional...]` installs the missing
+ones (default runtime) with `sudo apt-get`, and `./setup.sh install` offers
+that first when run at a terminal; off one it names the command and stops.
 
 ## License
 

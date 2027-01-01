@@ -20,6 +20,9 @@
 #   ./setup.sh check       every tool + dependency present; [OK]/[FAIL] markers
 #   ./setup.sh deps        the system deps (share/deps, validated), the ONLY
 #                          list: an integrator installs from it
+#   ./setup.sh deps install [runtime|test|optional...]
+#                          install the missing ones (default runtime)
+#                          with sudo apt-get; `install` offers it
 #   ./setup.sh test        run the in-repo test suite (test/run)
 #   ./setup.sh version     the packaged version
 #   ./setup.sh system-tools which commands are SHARED (one per line, possibly
@@ -361,6 +364,10 @@ _payload_stage() {
 }
 
 do_install() {
+  # Deps first, before anything is placed: on a terminal the missing ones
+  # are installed (sudo asks); off one the command is named and this fails.
+  # Under an integrator (DEPS_INTEGRATOR) a miss only warns.
+  deps_ensure "$DEPS_LIST" "$0" || return 1
   # A PAYLOAD IN USER MODE ONLY. Copy mode is the SHARED/system install, which
   # copies into a root-owned prefix and already satisfies place-not-link; giving
   # it a payload too would mean two copies and a second thing to keep in step.
@@ -692,7 +699,7 @@ do_check() {
 # _check_deps: share/deps through the shared deps_report (lib/deps_lib): a
 # missing runtime dep FAILs naming its package, a missing test dep WARNs,
 # optional ones are counted, a malformed list FAILs with nothing probed.
-_check_deps() { deps_report "$DEPS_LIST" "  " || RC=1; }
+_check_deps() { deps_report "$DEPS_LIST" "  " "$0" || RC=1; }
 
 # _deps_pkgs <kind> <arg>...: the packages the list names for these deps,
 # each once, space-joined; an undeclared one reads as `?<arg>`.
@@ -793,17 +800,26 @@ _U="usage: setup.sh\
  [install|uninstall|check|deps|test|version|system-tools|paths]\
  (PREFIX=... env)"
 
-# deps takes NO option, and refuses one with exit 1, never 2: a consumer
-# reads 2 from `deps` as "not adopted".
-if [ "${1:-}" = deps ]; then
-  if [ "$#" -gt 1 ]; then
-    echo "setup.sh: deps takes no argument (got '$2')" >&2; exit 1
-  fi
+# _deps_verb deps [install [scope...]]: the list, or installing from it
+# (deps_install: what is missing, that root is needed, then sudo apt-get).
+# Any other argument is refused with 1, never 2: a consumer reads 2 from
+# `deps` as "not adopted".
+_deps_verb() {
   # A missing list is a broken package (1); a failed `<` would exit 2.
   [ -r "$DEPS_LIST" ] || { echo "setup.sh: no deps list at $DEPS_LIST" >&2
     exit 1; }
-  deps_lines < "$DEPS_LIST"; exit
-fi
+  [ "$#" -gt 1 ] || { deps_lines < "$DEPS_LIST"; exit; }
+  [ "$2" = install ] || {
+    echo "setup.sh: deps takes only 'install' ('$2'): one list" >&2; exit 1; }
+  shift 2
+  for _ds; do
+    case $_ds in runtime|test|optional) ;;
+      *) echo "setup.sh: deps install: no scope '$_ds'" >&2; exit 1 ;; esac
+  done
+  deps_install "$DEPS_LIST" "$@"; exit
+}
+# Before the extra-argument guard below: deps takes its own words.
+[ "${1:-}" != deps ] || _deps_verb "$@"
 
 # The prefix is an ENV var, not a flag, and an extra argument used to be
 # ignored in silence: `setup.sh install --prefix /tmp/x` installed to the

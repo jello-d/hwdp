@@ -7,6 +7,11 @@
 #   check     a missing runtime dep FAILs naming its package, a missing test
 #             dep WARNs, an optional one is counted, never probed; a list
 #             that does not parse FAILs with nothing probed
+#   deps install [scope...]   sudo apt-get install of the missing ones (the
+#             default scope runtime); a bad scope or word 1
+#   install   runs deps_ensure first: off a terminal a missing runtime dep
+#             fails naming `deps install`, and no apt runs; under an
+#             integrator (DEPS_INTEGRATOR) it only warns
 #   the tests name no dep the list does not declare
 set -eu
 . "$(dirname "$0")/harness_lib"
@@ -63,6 +68,8 @@ grep -q '\[WARN\] missing test dep: cmd hwdp-no-such-test (install pkg-test)' \
   "$T/chk" || fail "check did not WARN the test dep by package: \
 $(cat "$T/chk")"
 grep -q 'deps present' "$T/chk" && fail "check said OK beside a FAIL"
+grep -q 'run: .*setup.sh deps install (it needs root' "$T/chk" \
+  || fail "check's runtime FAIL did not name the remedy: $(cat "$T/chk")"
 
 printf '%s\n' 'test cmd hwdp-no-such-test pkg-test' 'runtime cmd sh dash' \
   >"$T/warn"
@@ -73,7 +80,51 @@ chk "$T/bad"
 [ "$_rc" = 1 ] || fail "a malformed list left check at $_rc, want 1"
 grep -q '\[FAIL\] [^ ]* is malformed' "$T/chk" \
   || fail "check did not FAIL a malformed list: $(cat "$T/chk")"
-pass "check: runtime FAILs by package, test WARNs, optional not probed"
+pass "check: runtime FAILs by package and remedy, test WARNs, \
+optional not probed"
+
+# --- deps install, and install's deps hook (deps_install, deps_ensure) ------
+# One runtime dep, a file the stub apt-get creates; sudo and apt only log.
+# The paths are baked into the stubs, so the stub sudo can reset the
+# environment the way the real one does.
+mkdir -p "$T/dstub"
+DLOG=$T/dlog DHAVE=$T/dhave
+printf '%s\n' '#!/bin/sh' "echo \"apt-get \$*\" >> '$DLOG'" 'shift' \
+  "for p; do : > '$DHAVE'-\"\${p#pkg-}\"; done" > "$T/dstub/apt-get"
+printf '%s\n' '#!/bin/sh' "echo \"sudo \$*\" >> '$DLOG'" \
+  'exec env -i PATH="$PATH" HOME="$HOME" "$@"' > "$T/dstub/sudo"
+chmod +x "$T/dstub/apt-get" "$T/dstub/sudo"
+printf 'runtime file %s-a pkg-a\n' "$DHAVE" > "$T/dlist"
+di() {   # setup.sh with the stubs first on PATH and the list a seam
+  ( PATH="$T/dstub:$PATH" HWDP_DEPS_LIST="$T/dlist"
+    export PATH HWDP_DEPS_LIST
+    sh "$S" "$@" )
+}
+_rc=0; di deps install bogus >/dev/null 2>&1 || _rc=$?
+[ "$_rc" = 1 ] || fail "deps install took a bad scope (exit $_rc)"
+[ ! -e "$DLOG" ] || fail "a refused deps install ran apt: $(cat "$DLOG")"
+di deps install > "$T/di.out" 2>&1 \
+  || fail "deps install failed: $(cat "$T/di.out")"
+[ -e "$DHAVE-a" ] || fail "deps install did not install the missing dep"
+_who=sudo; [ "$(id -u)" != 0 ] || _who=
+grep -qx "${_who:+sudo }apt-get install pkg-a" "$DLOG" \
+  || fail "deps install was not one ${_who:-root} apt-get: $(cat "$DLOG")"
+[ -n "$_who" ] || skip_note=" (as root: no sudo)"
+[ -z "$_who" ] || grep -q 'needs root' "$T/di.out" \
+  || fail "deps install did not say root is needed: $(cat "$T/di.out")"
+rm -f "$DLOG" "$DHAVE-a"
+_o=$(di install 2>&1 </dev/null) \
+  && fail "an install off a terminal with a dep missing passed: $_o"
+case $_o in *'deps install (it needs root'*) ;;
+  *) fail "the failed install did not name the command: $_o" ;; esac
+[ ! -e "$DLOG" ] || fail "an install off a terminal ran apt"
+_o=$(DEPS_INTEGRATOR=drydock di install 2>&1 </dev/null) \
+  || fail "under an integrator, a missing dep failed the install: $_o"
+case $_o in *'WARNING: missing runtime dep'*) ;;
+  *) fail "under an integrator, the miss was not named: $_o" ;; esac
+[ ! -e "$DLOG" ] || fail "an install under an integrator ran apt"
+pass "deps install: bad word 1, one ${_who:-root} apt-get${skip_note:-}, \
+install fails off a terminal, warns under an integrator"
 
 # --- the names the code uses are the list's ----------------------------------
 # Every literal dep a test asks for (dep_need / dep_have / dep_pkg), and
