@@ -15,8 +15,8 @@
 . "$(dirname "$0")/harness_lib"
 harness_init applied
 
-command -v python3 >/dev/null 2>&1 || skip "needs python3 to make a unix socket"
-command -v flock >/dev/null 2>&1   || skip "needs flock"
+dep_need cmd python3   # to make a unix socket
+dep_need cmd flock
 
 KA="$HERE/bin/hwdp"
 mkdir -p "$T/bin" "$T/hooks/changed.d" "$T/run" "$T/home"

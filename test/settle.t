@@ -20,7 +20,8 @@
 . "$(dirname "$0")/harness_lib"
 harness_init settle
 
-_real=$(command -v inotifywait) || skip "inotifywait not installed"
+dep_need cmd inotifywait
+_real=$(command -v inotifywait)
 MGR=$HERE/bin/hwdp
 mkdir -p "$T/bin" "$T/hooks/changed.d" "$T/run" "$T/drm" "$T/cfg"
 python3 -c 'import socket,sys

@@ -17,9 +17,10 @@ mkdir -p "$T/bin" "$T/out"
 
 _img=
 for _c in magick convert vips; do
-  command -v "$_c" >/dev/null 2>&1 && { _img=$_c; break; }
+  dep_have cmd "$_c" && { _img=$_c; break; }
 done
-[ -n "$_img" ] || skip "no image tool (magick/convert/vips)"
+[ -n "$_img" ] || { dep_pkg cmd magick convert vips
+  skip "no image tool: magick, convert or vips (install $_dep_pkg)"; }
 _img_real=$(command -v "$_img")
 
 # A COUNTING WRAPPER around the image tool, so "did it recut?" is answered by

@@ -12,7 +12,7 @@
 # the re-pack, which is the real shell layout_repack.
 . "$(dirname "$0")/harness_lib"
 harness_init desk-gtk
-command -v python3 >/dev/null 2>&1 || skip "python3 not installed"
+dep_need cmd python3
 
 cat > "$T/common.py" <<'PY'
 import curses, importlib.machinery, importlib.util, os, shutil, sys

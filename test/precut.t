@@ -10,9 +10,9 @@
 . "$(dirname "$0")/harness_lib"
 harness_init precut
 
-if command -v magick >/dev/null 2>&1; then _img=magick
-elif command -v convert >/dev/null 2>&1; then _img=convert
-else skip "no image tool"; fi
+if dep_have cmd magick; then _img=magick
+elif dep_have cmd convert; then _img=convert
+else dep_pkg cmd magick convert; skip "no image tool (install $_dep_pkg)"; fi
 
 MGR=$HERE/bin/hwdp
 WS=$HERE/bin/wallpaper-slicer

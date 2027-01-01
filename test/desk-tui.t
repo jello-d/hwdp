@@ -9,7 +9,7 @@
 # the arithmetic under test is hwdp's own, not a stand-in for it.
 . "$(dirname "$0")/harness_lib"
 harness_init desk-tui
-command -v python3 >/dev/null 2>&1 || skip "python3 not installed"
+dep_need cmd python3
 
 mkdir -p "$T/stub/cmd" "$T/stub2/cmd" "$T/walls/sub"
 : > "$T/walls/b.JPG"; : > "$T/walls/a.png"; : > "$T/walls/.hidden.jpg"

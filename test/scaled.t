@@ -36,7 +36,7 @@ cat > "$T/bin/bc" <<'EOF'
 exec /usr/bin/bc "$@"
 EOF
 chmod +x "$T/bin/gamescope" "$T/bin/hwdp" "$T/bin/bc"
-command -v bc >/dev/null 2>&1 || skip "bc not installed (run-scaled needs it)"
+dep_need cmd bc   # run-scaled needs it
 
 # Executed directly, not via `sh`: run-scaled is the one bash file here (it
 # uses arrays and herestrings), and `sh` on it is a syntax error.

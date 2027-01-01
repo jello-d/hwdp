@@ -161,6 +161,14 @@ hwdp ships mechanisms, not policy. An integrator wires the specifics:
 This makes hwdp dual-use: it installs and runs standalone, and it slots under a
 provisioning layer (e.g. tackup) that fills the seams.
 
+## Dependencies
+
+`share/deps` is the one list of system packages, each tagged runtime, test
+or optional, with the Debian/Ubuntu package that provides it.
+`./setup.sh deps` prints it for a provisioner; `./setup.sh check` fails on a
+missing runtime dep and warns on a missing test dep. Nothing here installs
+packages.
+
 ## License
 
 Apache-2.0.

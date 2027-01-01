@@ -97,6 +97,34 @@ fail() {
   exit 1
 }
 skip() { printf 'skip %s (%s)\n' "$TEST_NAME" "$1"; exit 0; }
+# A test's system deps are share/deps' (never a second copy of the names):
+#   dep_have <kind> <arg>   0 when present (silent)
+#   dep_pkg <kind> <arg>... _dep_pkg = the packages the list names for them;
+#                           a dep the list does not declare is a test bug
+#   dep_need <kind> <arg>   present, or skip naming its package
+# They set variables, never print: a fail() inside $(...) would run the
+# exit trap in the subshell and remove $T.
+dep_have() {
+  . "$HERE/lib/deps_lib"
+  deps_probe "$1" "$2" </dev/null
+}
+dep_pkg() {   # <kind> <arg>...
+  _dp_k=$1; shift
+  _dep_pkg=
+  for _dp_a in "$@"; do
+    _dp_p=$(. "$HERE/lib/deps_lib"
+      deps_lines < "$HERE/share/deps" | awk -v k="$_dp_k" -v a="$_dp_a" \
+        '$2 == k && $3 == a { print $4; exit }')
+    [ -n "$_dp_p" ] || fail "dep $_dp_k $_dp_a: share/deps does not declare it"
+    case " $_dep_pkg " in *" $_dp_p "*) ;; *)
+      _dep_pkg=${_dep_pkg:+$_dep_pkg }$_dp_p ;; esac
+  done
+}
+dep_need() {   # <kind> <arg>
+  dep_have "$1" "$2" && return 0
+  dep_pkg "$1" "$2"
+  skip "needs $1 $2 (install $_dep_pkg)"
+}
 # note: this run covered LESS than the test can, and says which part. Unlike
 # skip() it does not end the test: it is for partial coverage (a backend not
 # installed, a tier unavailable here) where the rest still ran and still

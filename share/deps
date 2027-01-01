@@ -1,0 +1,57 @@
+# share/deps - hwdp's system deps, its ONLY list. `sh setup.sh deps`
+# prints it, `sh setup.sh check` probes it, and the tests read it (harness
+# `dep_need`, `dep_have`), never a copy of the names. Grammar and rules:
+# shared-notes _install-placement.md, "setup.sh deps".
+#
+#   <scope> <kind> <arg> <pkg>      pkg `-`: no apt package provides it
+
+# --- runtime ---------------------------------------------------------------
+# every command is POSIX sh over these
+runtime cmd awk       mawk
+runtime cmd sha256sum coreutils
+# watch: the settle and supervisor locks, and its detach
+runtime cmd flock     util-linux
+runtime cmd setsid    util-linux
+# the wlroots layout: kanshi applies it, wlr-randr reads and sets it
+runtime cmd kanshi    kanshi
+runtime cmd wlr-randr wlr-randr
+# watch: config edits (inotify) and kernel DRM events (udev)
+runtime cmd inotifywait inotify-tools
+runtime cmd udevadm   udev
+# desk (curses), identify labels, the layout tool
+runtime cmd python3   python3
+
+# --- optional --------------------------------------------------------------
+# gdesk, the GTK window (desk, the curses tool, needs neither)
+optional gi Gtk-4.0   gir1.2-gtk-4.0
+optional gi Adw-1     gir1.2-adw-1
+# wallpaper-slicer takes the FIRST present of these three (setup.sh's
+# DEPS_IMAGE says the order); none means no wallpapers are cut
+optional cmd magick   imagemagick
+optional cmd convert  imagemagick
+optional cmd vips     libvips-tools
+# a panel powered off (DPMS) keeps its layout only if wlopm can say so
+optional cmd wlopm    wlopm
+# run-scaled: the nested compositor and its scale arithmetic
+optional cmd gamescope gamescope
+optional cmd bc       bc
+# geometry under X11
+optional cmd xrandr   x11-xserver-utils
+# desk-gtk.t drives the real window only in sway, the bus case under
+# dbus-run-session; without them it says so and covers the rest
+optional cmd sway     sway
+optional cmd dbus-run-session dbus-daemon
+
+# --- test ------------------------------------------------------------------
+# every test runs in the jail (test/jail)
+test cmd bwrap        bubblewrap
+# fake Wayland sockets and the python tools
+test cmd python3      python3
+test cmd flock        util-linux
+test cmd inotifywait  inotify-tools
+# run-scaled's arithmetic (scaled.t)
+test cmd bc           bc
+# the curses tools under a pty (arrange-cmd.t, desks.t)
+test cmd script       bsdutils
+# precut.t and slicer.t cut real images
+test cmd magick       imagemagick

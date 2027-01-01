@@ -18,6 +18,8 @@
 #   ./setup.sh install     symlink the tools (+ man) into ~/.local
 #   ./setup.sh uninstall   remove the symlinks
 #   ./setup.sh check       every tool + dependency present; [OK]/[FAIL] markers
+#   ./setup.sh deps        the system deps (share/deps, validated), the ONLY
+#                          list: an integrator installs from it
 #   ./setup.sh test        run the in-repo test suite (test/run)
 #   ./setup.sh version     the packaged version
 #   ./setup.sh system-tools which commands are SHARED (one per line, possibly
@@ -148,12 +150,13 @@ else
   _manifest=${XDG_STATE_HOME:-$PREFIX/state}/$PKG/installed
 fi
 _manifest_old=$_lib/.$PKG-installed
-# External runtime deps. HARD (the suite's core needs them) vs SOFT (a feature
-# degrades without them): reported distinctly by check.
-DEPS_HARD="kanshi wlr-randr awk sha256sum"
-DEPS_SOFT="inotifywait gamescope xrandr bc python3"
-# wallpaper-slicer needs ONE of these, not all of them, which a flat list
-# cannot say, hence its own check below.
+# The system deps are share/deps, read only through lib/deps_lib (the shared
+# grammar, vendored). HWDP_DEPS_LIST points a test at another list.
+DEPS_LIST=${HWDP_DEPS_LIST:-$_root/share/deps}
+. "$_root/lib/deps_lib"
+# wallpaper-slicer needs ONE of these, in ITS order, which the list's
+# grammar cannot say, hence its own check below; their packages are the
+# list's (deps.t fails on a name it does not declare).
 DEPS_IMAGE="magick convert vips"
 RC=0
 
@@ -674,28 +677,60 @@ do_check() {
       [ -x "$_p" ] && _n=$((_n + 1)); done
     [ "$_n" -ge 1 ] && ok "$_c providers ($_n)" \
       || bad "no $_c providers installed"; done
-  for _d in $DEPS_HARD; do
-    command -v "$_d" >/dev/null 2>&1 && ok "dep $_d present" \
-      || warn "dep $_d absent (core feature will not work)"; done
-  for _d in $DEPS_SOFT; do
-    command -v "$_d" >/dev/null 2>&1 && ok "dep $_d present" \
-      || warn "dep $_d absent (a feature degrades: inotify=auto-reapply," \
-              "gamescope+bc=run-scaled, xrandr=X11 geometry," \
-              "python3=identify labels and the layout tool)"; done
-  # Not a command, so not in DEPS_SOFT: the bindings `hwdp gdesk` imports.
-  if python3 -c 'import gi; gi.require_version("Gtk", "4.0")
-gi.require_version("Adw", "1"); from gi.repository import Adw' 2>/dev/null
-  then ok "GTK 4 + libadwaita bindings present (hwdp gdesk)"
-  else warn "no GTK 4 + libadwaita bindings (python3-gi, gir1.2-adw-1):" \
-    "hwdp gdesk cannot run; hwdp desk can"; fi
+  _check_deps
   # ANY of the three will do, so report the one that would be used rather than
   # warning three times about tools the user deliberately does not have.
   _img=
   for _d in $DEPS_IMAGE; do
     command -v "$_d" >/dev/null 2>&1 && { _img=$_d; break; }; done
   [ -n "$_img" ] && ok "image tool $_img present (wallpaper-slicer)" \
-    || warn "no image tool ($DEPS_IMAGE); wallpaper-slicer cannot cut slices"
+    || warn "no image tool ($DEPS_IMAGE: install" \
+      "$(_deps_pkgs cmd $DEPS_IMAGE)); wallpaper-slicer cannot cut slices"
   _check_override
+}
+
+# _check_deps: probe share/deps. A missing runtime dep FAILs naming its
+# package, a missing test dep WARNs, optional ones are counted, not probed.
+# A list that does not parse FAILs with nothing probed.
+_check_deps() {
+  if ! _cd_l=$(deps_lines < "$DEPS_LIST"); then
+    bad "share/deps is malformed (above): nothing probed"
+    return 0
+  fi
+  _cd_ok=0 _cd_opt=0 _cd_bad=0
+  while read -r _cd_st _cd_s _cd_k _cd_a _cd_p; do
+    case $_cd_st:$_cd_s in
+      :*) ;;
+      optional:*) _cd_opt=$((_cd_opt + 1)) ;;
+      ok:*) _cd_ok=$((_cd_ok + 1)) ;;
+      tool:runtime) _cd_bad=1
+        bad "cannot probe $_cd_k $_cd_a: its tool is missing" \
+          "(install $(deps_tool_pkg "$_cd_k"))" ;;
+      tool:test) warn "cannot probe test dep $_cd_k $_cd_a: its tool is" \
+        "missing (install $(deps_tool_pkg "$_cd_k"))" ;;
+      missing:runtime) _cd_bad=1
+        bad "missing runtime dep: $(deps_want "$_cd_k" "$_cd_a" "$_cd_p")" ;;
+      missing:test)
+        warn "missing test dep: $(deps_want "$_cd_k" "$_cd_a" "$_cd_p")" ;;
+    esac
+  done <<EOF
+$(printf '%s\n' "$_cd_l" | deps_scan)
+EOF
+  [ "$_cd_bad" = 1 ] || ok "$_cd_ok runtime and test deps present;" \
+    "$_cd_opt optional not probed"
+}
+
+# _deps_pkgs <kind> <arg>...: the packages the list names for these deps,
+# each once, space-joined; an undeclared one reads as `?<arg>`.
+_deps_pkgs() {
+  _dp_k=$1; shift
+  deps_lines 2>/dev/null < "$DEPS_LIST" | awk -v k="$_dp_k" -v want="$*" '
+    BEGIN { n = split(want, w, " ") }
+    $2 == k && !($3 in p) { p[$3] = $4 }
+    END { for (i = 1; i <= n; i++) {
+            q = (w[i] in p) ? p[w[i]] : "?" w[i]
+            if (!(q in seen)) { seen[q] = 1; out = out (out ? " " : "") q } }
+          print out }'
 }
 
 # Audit this rig's <id>.ui override, if it has one. Both findings are WARN and
@@ -781,7 +816,20 @@ do_paths() {
 
 
 _U="usage: setup.sh\
- [install|uninstall|check|test|version|system-tools|paths]   (PREFIX=... env)"
+ [install|uninstall|check|deps|test|version|system-tools|paths]\
+ (PREFIX=... env)"
+
+# deps takes NO option, and refuses one with exit 1, never 2: a consumer
+# reads 2 from `deps` as "not adopted".
+if [ "${1:-}" = deps ]; then
+  if [ "$#" -gt 1 ]; then
+    echo "setup.sh: deps takes no argument (got '$2')" >&2; exit 1
+  fi
+  # A missing list is a broken package (1); a failed `<` would exit 2.
+  [ -r "$DEPS_LIST" ] || { echo "setup.sh: no deps list at $DEPS_LIST" >&2
+    exit 1; }
+  deps_lines < "$DEPS_LIST"; exit
+fi
 
 # The prefix is an ENV var, not a flag, and an extra argument used to be
 # ignored in silence: `setup.sh install --prefix /tmp/x` installed to the

@@ -22,7 +22,7 @@ harness_init kanshi
 
 MGR=$HERE/bin/hwdp
 mkdir -p "$T/bin" "$T/hooks/changed.d" "$T/drm" "$T/decoy" "$T/other"
-command -v flock >/dev/null 2>&1 || skip "flock not installed"
+dep_need cmd flock
 
 python3 -c 'import socket,sys
 s=socket.socket(socket.AF_UNIX); s.bind(sys.argv[1])' \
