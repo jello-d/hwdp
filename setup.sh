@@ -63,9 +63,9 @@ _lib=$PREFIX/libexec
 # THE PAYLOAD, in user mode only. The rule is `_install-placement.md` and the
 # recipe `_place-conversion.md`; what follows is only what is SPECIFIC here.
 #
-# WHY A DEPARTED PACKAGE CANNOT SYMLINK INTO ITS CLONE: this installs from
-# ~/.cache/tackup/pkgs/hwdp, which is re-cloned on every sweep and wiped on
-# demand, so every link into it dangles the moment that happens.
+# WHY A DEPARTED PACKAGE CANNOT SYMLINK INTO ITS CLONE: an integrator installs
+# from its own clone of this repo, which it may re-clone, move or wipe, so
+# every link into it dangles the moment that happens.
 #
 # THIS IS THE RECIPE'S CANONICAL DIRECTION, confirmed by RUNNING it rather than
 # reading it: `bin/hwdp` resolves its own real path and reads a SIBLING tree,
@@ -574,7 +574,7 @@ do_check() {
   # a short PATH produced the same message and the same verdict.
   # AND IT MAY NOT BE IN OUR OWN PREFIX. An integrator may PUBLISH a command
   # system-wide (/usr/local/bin -> /opt/<pkg>) and delete the ~/.local copy so
-  # only ONE lands on PATH; tackup does exactly that for `hwdp` itself. So look
+  # only ONE lands on PATH, as an integrator may do for `hwdp`. So look
   # in both places before concluding anything is missing, because an earlier
   # version
   # of this loop checked only $_bin and reported the published command as "not

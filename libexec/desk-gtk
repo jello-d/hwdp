@@ -65,7 +65,7 @@ import sys
 # names the desk. Changing it silently breaks every such rule, so it does
 # not change; `hwdp gdesk --app-id` prints it for a rule to be made from.
 APP_ID = "io.github.jello_d.hwdp.gdesk"
-# ANSWERED BEFORE ANY OTHER IMPORT: tackup's display hook asks on every
+# ANSWERED BEFORE ANY OTHER IMPORT: an integrator's display hook asks on every
 # desk change, and importing GTK and libadwaita first cost ~100ms of a
 # ~107ms answer (dragonfly, 2026-12-11), on a dock's critical path.
 if __name__ == "__main__" and sys.argv[1:] == ["--app-id"]:

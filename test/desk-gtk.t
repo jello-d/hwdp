@@ -387,7 +387,7 @@ _id=$(env -i PATH=/usr/bin:/bin sh "$HERE/bin/hwdp" gdesk --app-id) \
   || fail "the app_id changed (a published contract): $_id"
 env -i PATH=/usr/bin:/bin sh "$HERE/bin/hwdp" gdesk --app-id x \
   >/dev/null 2>&1 && fail "--app-id took an argument"
-# And it imports NO GTK to say so: tackup's display hook asks on every desk
+# And it imports NO GTK to say so: a display hook asks on every desk
 # change, and the GTK import was ~100ms of a ~107ms answer (2026-12-11). A
 # `gi` that refuses to load proves it.
 mkdir -p "$T/poison/gi"

@@ -15,9 +15,9 @@ export XDG_BIN_HOME XDG_DATA_HOME
 sh "$HERE/setup.sh" install >/dev/null || fail "install errored"
 
 # EVERY bin/ TOOL IS LINKED INTO THE PAYLOAD, not back at the repo. That is the
-# whole of the place-not-link conversion: a departed package installs from
-# ~/.cache/tackup/pkgs/hwdp, which is re-cloned on every sweep and wiped on
-# demand, so a link into it dangles the moment that happens.
+# whole of the place-not-link conversion: an integrator installs from its own
+# clone, which it may re-clone, move or wipe, so a link into it dangles the
+# moment that happens.
 PAY=$XDG_DATA_HOME/hwdp
 for _t in "$HERE"/bin/*; do
   _n=$(basename "$_t")
